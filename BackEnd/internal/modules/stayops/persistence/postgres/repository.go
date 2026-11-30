@@ -105,6 +105,62 @@ func (r *Repository) CountOccupiedStaysAt(ctx context.Context, snapshotAt time.T
 	return int(n), nil
 }
 
+// InsertStayServiceConsumption inserts an immutable service consumption snapshot for an open stay.
+func (r *Repository) InsertStayServiceConsumption(ctx context.Context, c domain.ServiceConsumption) (domain.ServiceConsumption, error) {
+	row, err := r.q(ctx).InsertStayServiceConsumption(ctx, sqlcgen.InsertStayServiceConsumptionParams{
+		ID:                  c.ID,
+		StayID:              c.StayID,
+		ServiceID:           c.ServiceID,
+		ServiceNameSnapshot: c.ServiceNameSnapshot,
+		UnitPriceSnapshot:   c.UnitPriceSnapshot,
+		VatRateID:           c.VatRateID,
+		VatRateSnapshot:     c.VatRateSnapshot,
+		Quantity:            c.Quantity,
+		SubtotalAmount:      c.SubtotalAmount,
+		VatAmount:           c.VatAmount,
+		TotalAmount:         c.TotalAmount,
+		ConsumedAt:          c.ConsumedAt,
+		AddedBy:             c.AddedBy,
+		CreatedAt:           c.CreatedAt,
+	})
+	if err != nil {
+		return domain.ServiceConsumption{}, db.MapPgError(err)
+	}
+	return mapServiceConsumption(row), nil
+}
+
+// ListStayServiceConsumptionsByStayID returns all service consumptions for a stay in chronological order.
+func (r *Repository) ListStayServiceConsumptionsByStayID(ctx context.Context, stayID uuid.UUID) ([]domain.ServiceConsumption, error) {
+	rows, err := r.q(ctx).ListStayServiceConsumptionsByStayID(ctx, stayID)
+	if err != nil {
+		return nil, db.MapPgError(err)
+	}
+	out := make([]domain.ServiceConsumption, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, mapServiceConsumption(row))
+	}
+	return out, nil
+}
+
+func mapServiceConsumption(c sqlcgen.StayServiceConsumption) domain.ServiceConsumption {
+	return domain.ServiceConsumption{
+		ID:                  c.ID,
+		StayID:              c.StayID,
+		ServiceID:           c.ServiceID,
+		ServiceNameSnapshot: c.ServiceNameSnapshot,
+		UnitPriceSnapshot:   c.UnitPriceSnapshot,
+		VatRateID:           c.VatRateID,
+		VatRateSnapshot:     c.VatRateSnapshot,
+		Quantity:            c.Quantity,
+		SubtotalAmount:      c.SubtotalAmount,
+		VatAmount:           c.VatAmount,
+		TotalAmount:         c.TotalAmount,
+		ConsumedAt:          c.ConsumedAt,
+		AddedBy:             c.AddedBy,
+		CreatedAt:           c.CreatedAt,
+	}
+}
+
 func mapStay(s sqlcgen.Stay) domain.Stay {
 	return domain.Stay{
 		ID:           s.ID,

@@ -2043,6 +2043,52 @@ paths:
         "409":
           description: Booking not confirmed, already checked in, or room not available
 
+  /api/v1/stays/{stayId}/services:
+    post:
+      summary: Record an ancillary service consumed during an open stay with immutable price & VAT snapshots (`stay.service.manage`)
+      operationId: addStayServiceConsumption
+      tags:
+        - StayOps
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: stayId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "201":
+          description: Service consumption snapshot recorded
+        "403":
+          description: Forbidden
+        "404":
+          description: Stay or service not found
+        "409":
+          description: Stay already checked out or service deactivated
+    get:
+      summary: List all service consumptions for a stay with provisional totals (staff or booking owner)
+      operationId: listStayServiceConsumptions
+      tags:
+        - StayOps
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: stayId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Stay service consumptions and provisional totals
+        "403":
+          description: Forbidden
+        "404":
+          description: Stay not found
+
 components:
   securitySchemes:
     BearerAuth:

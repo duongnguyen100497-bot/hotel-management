@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 )
 
 const countOccupiedStaysAt = `-- name: CountOccupiedStaysAt :one
@@ -180,6 +181,124 @@ func (q *Queries) InsertStay(ctx context.Context, arg InsertStayParams) (Stay, e
 		&i.Version,
 	)
 	return i, err
+}
+
+const insertStayServiceConsumption = `-- name: InsertStayServiceConsumption :one
+INSERT INTO stay_service_consumptions (
+    id,
+    stay_id,
+    service_id,
+    service_name_snapshot,
+    unit_price_snapshot,
+    vat_rate_id,
+    vat_rate_snapshot,
+    quantity,
+    subtotal_amount,
+    vat_amount,
+    total_amount,
+    consumed_at,
+    added_by,
+    created_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
+)
+RETURNING id, stay_id, service_id, service_name_snapshot, unit_price_snapshot, vat_rate_id, vat_rate_snapshot, quantity, subtotal_amount, vat_amount, total_amount, consumed_at, added_by, created_at
+`
+
+type InsertStayServiceConsumptionParams struct {
+	ID                  uuid.UUID       `json:"id"`
+	StayID              uuid.UUID       `json:"stay_id"`
+	ServiceID           *uuid.UUID      `json:"service_id"`
+	ServiceNameSnapshot string          `json:"service_name_snapshot"`
+	UnitPriceSnapshot   decimal.Decimal `json:"unit_price_snapshot"`
+	VatRateID           uuid.UUID       `json:"vat_rate_id"`
+	VatRateSnapshot     decimal.Decimal `json:"vat_rate_snapshot"`
+	Quantity            decimal.Decimal `json:"quantity"`
+	SubtotalAmount      decimal.Decimal `json:"subtotal_amount"`
+	VatAmount           decimal.Decimal `json:"vat_amount"`
+	TotalAmount         decimal.Decimal `json:"total_amount"`
+	ConsumedAt          time.Time       `json:"consumed_at"`
+	AddedBy             uuid.UUID       `json:"added_by"`
+	CreatedAt           time.Time       `json:"created_at"`
+}
+
+func (q *Queries) InsertStayServiceConsumption(ctx context.Context, arg InsertStayServiceConsumptionParams) (StayServiceConsumption, error) {
+	row := q.db.QueryRow(ctx, insertStayServiceConsumption,
+		arg.ID,
+		arg.StayID,
+		arg.ServiceID,
+		arg.ServiceNameSnapshot,
+		arg.UnitPriceSnapshot,
+		arg.VatRateID,
+		arg.VatRateSnapshot,
+		arg.Quantity,
+		arg.SubtotalAmount,
+		arg.VatAmount,
+		arg.TotalAmount,
+		arg.ConsumedAt,
+		arg.AddedBy,
+		arg.CreatedAt,
+	)
+	var i StayServiceConsumption
+	err := row.Scan(
+		&i.ID,
+		&i.StayID,
+		&i.ServiceID,
+		&i.ServiceNameSnapshot,
+		&i.UnitPriceSnapshot,
+		&i.VatRateID,
+		&i.VatRateSnapshot,
+		&i.Quantity,
+		&i.SubtotalAmount,
+		&i.VatAmount,
+		&i.TotalAmount,
+		&i.ConsumedAt,
+		&i.AddedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const listStayServiceConsumptionsByStayID = `-- name: ListStayServiceConsumptionsByStayID :many
+SELECT id, stay_id, service_id, service_name_snapshot, unit_price_snapshot, vat_rate_id, vat_rate_snapshot, quantity, subtotal_amount, vat_amount, total_amount, consumed_at, added_by, created_at
+FROM stay_service_consumptions
+WHERE stay_id = $1
+ORDER BY consumed_at ASC, id ASC
+`
+
+func (q *Queries) ListStayServiceConsumptionsByStayID(ctx context.Context, stayID uuid.UUID) ([]StayServiceConsumption, error) {
+	rows, err := q.db.Query(ctx, listStayServiceConsumptionsByStayID, stayID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []StayServiceConsumption{}
+	for rows.Next() {
+		var i StayServiceConsumption
+		if err := rows.Scan(
+			&i.ID,
+			&i.StayID,
+			&i.ServiceID,
+			&i.ServiceNameSnapshot,
+			&i.UnitPriceSnapshot,
+			&i.VatRateID,
+			&i.VatRateSnapshot,
+			&i.Quantity,
+			&i.SubtotalAmount,
+			&i.VatAmount,
+			&i.TotalAmount,
+			&i.ConsumedAt,
+			&i.AddedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const markStayCheckedOut = `-- name: MarkStayCheckedOut :one

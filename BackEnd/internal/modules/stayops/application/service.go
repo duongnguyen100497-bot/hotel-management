@@ -68,6 +68,8 @@ type Repository interface {
 	GetStayByBookingIDForUpdate(ctx context.Context, bookingID uuid.UUID) (domain.Stay, error)
 	MarkStayCheckedOut(ctx context.Context, stayID uuid.UUID, checkedOutAt time.Time, checkedOutBy uuid.UUID) (domain.Stay, error)
 	CountOccupiedStaysAt(ctx context.Context, snapshotAt time.Time) (int, error)
+	InsertStayServiceConsumption(ctx context.Context, c domain.ServiceConsumption) (domain.ServiceConsumption, error)
+	ListStayServiceConsumptionsByStayID(ctx context.Context, stayID uuid.UUID) ([]domain.ServiceConsumption, error)
 }
 
 // CheckInParams defines inputs for POST /api/v1/bookings/{id}/check-in.

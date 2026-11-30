@@ -51,3 +51,30 @@ SELECT COUNT(*)::bigint
 FROM stays
 WHERE checked_in_at <= $1
   AND (checked_out_at IS NULL OR checked_out_at > $1);
+
+-- name: InsertStayServiceConsumption :one
+INSERT INTO stay_service_consumptions (
+    id,
+    stay_id,
+    service_id,
+    service_name_snapshot,
+    unit_price_snapshot,
+    vat_rate_id,
+    vat_rate_snapshot,
+    quantity,
+    subtotal_amount,
+    vat_amount,
+    total_amount,
+    consumed_at,
+    added_by,
+    created_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
+)
+RETURNING id, stay_id, service_id, service_name_snapshot, unit_price_snapshot, vat_rate_id, vat_rate_snapshot, quantity, subtotal_amount, vat_amount, total_amount, consumed_at, added_by, created_at;
+
+-- name: ListStayServiceConsumptionsByStayID :many
+SELECT id, stay_id, service_id, service_name_snapshot, unit_price_snapshot, vat_rate_id, vat_rate_snapshot, quantity, subtotal_amount, vat_amount, total_amount, consumed_at, added_by, created_at
+FROM stay_service_consumptions
+WHERE stay_id = $1
+ORDER BY consumed_at ASC, id ASC;

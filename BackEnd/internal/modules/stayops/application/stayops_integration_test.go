@@ -407,3 +407,150 @@ func TestCheckInWorkflow(t *testing.T) {
 		t.Fatalf("expected 2 occupied stays at 19:00, got %d", occCount)
 	}
 }
+
+func TestStayServiceConsumptions(t *testing.T) {
+	ctx := context.Background()
+	h := setupStayOpsHarness(t)
+
+	// Create confirmed booking & check in.
+	bk, _, err := h.bookingSvc.CreateBooking(ctx, h.admin, bookingapp.CreateBookingParams{
+		CustomerID:     &h.customerAID,
+		RoomID:         &h.room1ID,
+		CheckIn:        "2026-12-01",
+		CheckOut:       "2026-12-03",
+		Adults:         2,
+		Children:       0,
+		IdempotencyKey: "svc-bk-1",
+		RepresentativeGuest: bookingapp.GuestSnapshot{
+			FullName: "Nguyen Van A",
+			Phone:    "0901111111",
+		},
+	})
+	if err != nil {
+		t.Fatalf("create booking: %v", err)
+	}
+	if _, err := h.bookingSvc.ConfirmBooking(ctx, h.admin, bk.ID, "walkin"); err != nil {
+		t.Fatalf("confirm booking: %v", err)
+	}
+	ciRes, err := h.stayopsSvc.CheckIn(ctx, h.admin, stayopsapp.CheckInParams{BookingID: bk.ID})
+	if err != nil {
+		t.Fatalf("check in: %v", err)
+	}
+	stayID := ciRes.Stay.ID
+
+	// Create 2 ancillary services in service_catalog.
+	laundry, err := h.propertySvc.CreateService(ctx, h.admin, propertyapp.CreateServiceParams{
+		Code:      "LAUNDRY",
+		Name:      "Express Laundry",
+		Category:  "laundry",
+		UnitPrice: decimal.NewFromInt(100_000),
+		Currency:  "VND",
+	})
+	if err != nil {
+		t.Fatalf("create laundry service: %v", err)
+	}
+	spa, err := h.propertySvc.CreateService(ctx, h.admin, propertyapp.CreateServiceParams{
+		Code:      "SPA60",
+		Name:      "60-Min Massage",
+		Category:  "spa",
+		UnitPrice: decimal.NewFromInt(300_000),
+		Currency:  "VND",
+	})
+	if err != nil {
+		t.Fatalf("create spa service: %v", err)
+	}
+
+	// Add 2 services to open stay (default active VAT in migration 005 is 10%).
+	c1, err := h.stayopsSvc.AddStayService(ctx, h.admin, stayopsapp.AddStayServiceParams{
+		StayID:    stayID,
+		ServiceID: laundry.ID,
+		Quantity:  decimal.NewFromInt(2),
+	})
+	if err != nil {
+		t.Fatalf("add laundry consumption: %v", err)
+	}
+	if !c1.SubtotalAmount.Equal(decimal.NewFromInt(200_000)) {
+		t.Fatalf("expected laundry subtotal 200000, got %s", c1.SubtotalAmount)
+	}
+	if !c1.VatAmount.Equal(decimal.NewFromInt(20_000)) {
+		t.Fatalf("expected laundry vat 20000 (10%%), got %s", c1.VatAmount)
+	}
+	if !c1.TotalAmount.Equal(decimal.NewFromInt(220_000)) {
+		t.Fatalf("expected laundry total 220000, got %s", c1.TotalAmount)
+	}
+
+	h.clk.Advance(time.Minute)
+	c2, err := h.stayopsSvc.AddStayService(ctx, h.admin, stayopsapp.AddStayServiceParams{
+		StayID:    stayID,
+		ServiceID: spa.ID,
+		Quantity:  decimal.NewFromInt(1),
+	})
+	if err != nil {
+		t.Fatalf("add spa consumption: %v", err)
+	}
+	if !c2.TotalAmount.Equal(decimal.NewFromInt(330_000)) {
+		t.Fatalf("expected spa total 330000, got %s", c2.TotalAmount)
+	}
+
+	// Mutate laundry price to 500,000, deactivate spa, and switch active VAT rate to 8%!
+	newPrice := decimal.NewFromInt(500_000)
+	if _, err := h.propertySvc.UpdateService(ctx, h.admin, propertyapp.UpdateServiceParams{
+		ID:              laundry.ID,
+		UnitPrice:       &newPrice,
+		ExpectedVersion: laundry.Version,
+	}); err != nil {
+		t.Fatalf("update laundry price: %v", err)
+	}
+	if _, err := h.propertySvc.DeactivateService(ctx, h.admin, spa.ID, nil); err != nil {
+		t.Fatalf("deactivate spa: %v", err)
+	}
+	if _, err := h.pricingSvc.CreateVATRate(ctx, h.admin, pricingapp.CreateVATRateParams{
+		Code:     "VAT8_NEW",
+		Name:     "VAT 8%",
+		Rate:     decimal.RequireFromString("0.08"),
+		IsActive: true,
+	}); err != nil {
+		t.Fatalf("create 8%% VAT rate: %v", err)
+	}
+
+	// GET stay services MUST preserve immutable snapshots (200k + 300k = 500k subtotal, 50k VAT, 550k total).
+	summary, err := h.stayopsSvc.ListStayServices(ctx, h.customerA, stayID)
+	if err != nil {
+		t.Fatalf("owner list stay services: %v", err)
+	}
+	if len(summary.Items) != 2 {
+		t.Fatalf("expected 2 items, got %d", len(summary.Items))
+	}
+	if !summary.Items[0].UnitPriceSnapshot.Equal(decimal.NewFromInt(100_000)) {
+		t.Fatalf("expected immutable laundry unit price 100000, got %s", summary.Items[0].UnitPriceSnapshot)
+	}
+	if !summary.SubtotalAmount.Equal(decimal.NewFromInt(500_000)) || !summary.VatAmount.Equal(decimal.NewFromInt(50_000)) || !summary.TotalAmount.Equal(decimal.NewFromInt(550_000)) {
+		t.Fatalf("expected immutable totals 500000/50000/550000, got %s/%s/%s", summary.SubtotalAmount, summary.VatAmount, summary.TotalAmount)
+	}
+
+	// Customer B cannot read Customer A's stay services -> 403 Forbidden.
+	if _, err := h.stayopsSvc.ListStayServices(ctx, h.customerB, stayID); errCode(err) != apperror.CodeForbidden {
+		t.Fatalf("expected 403 for non-owner customer B, got: %v", err)
+	}
+
+	// Adding deactivated spa service MUST fail with 409 Conflict.
+	if _, err := h.stayopsSvc.AddStayService(ctx, h.admin, stayopsapp.AddStayServiceParams{
+		StayID:    stayID,
+		ServiceID: spa.ID,
+		Quantity:  decimal.NewFromInt(1),
+	}); errCode(err) != apperror.CodeConflict {
+		t.Fatalf("expected 409 adding deactivated service, got: %v", err)
+	}
+
+	// Adding service to a checked-out stay MUST fail with 409 Conflict.
+	if _, err := h.pool.Exec(ctx, `UPDATE stays SET checked_out_at = $2, checked_out_by = $3 WHERE id = $1`, stayID, h.clk.Now().Add(time.Hour), h.admin.UserID); err != nil {
+		t.Fatalf("mark stay checked out directly: %v", err)
+	}
+	if _, err := h.stayopsSvc.AddStayService(ctx, h.admin, stayopsapp.AddStayServiceParams{
+		StayID:    stayID,
+		ServiceID: laundry.ID,
+		Quantity:  decimal.NewFromInt(1),
+	}); errCode(err) != apperror.CodeConflict {
+		t.Fatalf("expected 409 adding service to checked-out stay, got: %v", err)
+	}
+}
