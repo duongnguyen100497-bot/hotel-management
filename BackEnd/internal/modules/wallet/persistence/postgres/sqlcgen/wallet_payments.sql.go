@@ -154,6 +154,66 @@ func (q *Queries) FindActivePaymentIntentsByBookingOrGroupForUpdate(ctx context.
 	return items, nil
 }
 
+const getBankReceiptByProviderTxID = `-- name: GetBankReceiptByProviderTxID :one
+SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+FROM bank_receipts
+WHERE provider_tx_id = $1
+`
+
+func (q *Queries) GetBankReceiptByProviderTxID(ctx context.Context, providerTxID string) (BankReceipt, error) {
+	row := q.db.QueryRow(ctx, getBankReceiptByProviderTxID, providerTxID)
+	var i BankReceipt
+	err := row.Scan(
+		&i.ID,
+		&i.Provider,
+		&i.ProviderTxID,
+		&i.ReceivingAccount,
+		&i.Amount,
+		&i.Currency,
+		&i.ParsedReference,
+		&i.TransferContent,
+		&i.RawPayloadHash,
+		&i.Status,
+		&i.MatchedPaymentIntentID,
+		&i.CreditedCustomerID,
+		&i.ReceivedAt,
+		&i.ReconciledBy,
+		&i.ReconciledAt,
+		&i.ReconcileNote,
+	)
+	return i, err
+}
+
+const getPaymentIntentByBankReferenceForUpdate = `-- name: GetPaymentIntentByBankReferenceForUpdate :one
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+FROM payment_intents
+WHERE bank_reference = $1
+FOR UPDATE
+`
+
+func (q *Queries) GetPaymentIntentByBankReferenceForUpdate(ctx context.Context, bankReference pgtype.Text) (PaymentIntent, error) {
+	row := q.db.QueryRow(ctx, getPaymentIntentByBankReferenceForUpdate, bankReference)
+	var i PaymentIntent
+	err := row.Scan(
+		&i.ID,
+		&i.CustomerID,
+		&i.BookingID,
+		&i.BookingGroupID,
+		&i.TotalAmount,
+		&i.WalletAmount,
+		&i.BankAmount,
+		&i.Currency,
+		&i.BankReference,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Version,
+	)
+	return i, err
+}
+
 const getPaymentIntentByCustomerIdempotencyKey = `-- name: GetPaymentIntentByCustomerIdempotencyKey :one
 SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
 FROM payment_intents
@@ -331,6 +391,76 @@ func (q *Queries) GetWalletLedgerEntryByIdempotencyKey(ctx context.Context, idem
 		&i.Note,
 		&i.CreatedBy,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const insertBankReceiptIfNotExists = `-- name: InsertBankReceiptIfNotExists :one
+INSERT INTO bank_receipts (
+    id,
+    provider,
+    provider_tx_id,
+    receiving_account,
+    amount,
+    currency,
+    parsed_reference,
+    transfer_content,
+    raw_payload_hash,
+    status,
+    received_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
+)
+ON CONFLICT (provider_tx_id) DO NOTHING
+RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+`
+
+type InsertBankReceiptIfNotExistsParams struct {
+	ID               uuid.UUID       `json:"id"`
+	Provider         string          `json:"provider"`
+	ProviderTxID     string          `json:"provider_tx_id"`
+	ReceivingAccount string          `json:"receiving_account"`
+	Amount           decimal.Decimal `json:"amount"`
+	Currency         string          `json:"currency"`
+	ParsedReference  pgtype.Text     `json:"parsed_reference"`
+	TransferContent  pgtype.Text     `json:"transfer_content"`
+	RawPayloadHash   []byte          `json:"raw_payload_hash"`
+	Status           string          `json:"status"`
+	ReceivedAt       time.Time       `json:"received_at"`
+}
+
+func (q *Queries) InsertBankReceiptIfNotExists(ctx context.Context, arg InsertBankReceiptIfNotExistsParams) (BankReceipt, error) {
+	row := q.db.QueryRow(ctx, insertBankReceiptIfNotExists,
+		arg.ID,
+		arg.Provider,
+		arg.ProviderTxID,
+		arg.ReceivingAccount,
+		arg.Amount,
+		arg.Currency,
+		arg.ParsedReference,
+		arg.TransferContent,
+		arg.RawPayloadHash,
+		arg.Status,
+		arg.ReceivedAt,
+	)
+	var i BankReceipt
+	err := row.Scan(
+		&i.ID,
+		&i.Provider,
+		&i.ProviderTxID,
+		&i.ReceivingAccount,
+		&i.Amount,
+		&i.Currency,
+		&i.ParsedReference,
+		&i.TransferContent,
+		&i.RawPayloadHash,
+		&i.Status,
+		&i.MatchedPaymentIntentID,
+		&i.CreditedCustomerID,
+		&i.ReceivedAt,
+		&i.ReconciledBy,
+		&i.ReconciledAt,
+		&i.ReconcileNote,
 	)
 	return i, err
 }
@@ -680,6 +810,51 @@ func (q *Queries) ListWalletLedgerEntries(ctx context.Context, arg ListWalletLed
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateBankReceiptOutcome = `-- name: UpdateBankReceiptOutcome :one
+UPDATE bank_receipts
+SET status                    = $2,
+    matched_payment_intent_id = $3,
+    credited_customer_id      = $4
+WHERE id = $1
+RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+`
+
+type UpdateBankReceiptOutcomeParams struct {
+	ID                     uuid.UUID  `json:"id"`
+	Status                 string     `json:"status"`
+	MatchedPaymentIntentID *uuid.UUID `json:"matched_payment_intent_id"`
+	CreditedCustomerID     *uuid.UUID `json:"credited_customer_id"`
+}
+
+func (q *Queries) UpdateBankReceiptOutcome(ctx context.Context, arg UpdateBankReceiptOutcomeParams) (BankReceipt, error) {
+	row := q.db.QueryRow(ctx, updateBankReceiptOutcome,
+		arg.ID,
+		arg.Status,
+		arg.MatchedPaymentIntentID,
+		arg.CreditedCustomerID,
+	)
+	var i BankReceipt
+	err := row.Scan(
+		&i.ID,
+		&i.Provider,
+		&i.ProviderTxID,
+		&i.ReceivingAccount,
+		&i.Amount,
+		&i.Currency,
+		&i.ParsedReference,
+		&i.TransferContent,
+		&i.RawPayloadHash,
+		&i.Status,
+		&i.MatchedPaymentIntentID,
+		&i.CreditedCustomerID,
+		&i.ReceivedAt,
+		&i.ReconciledBy,
+		&i.ReconciledAt,
+		&i.ReconcileNote,
+	)
+	return i, err
 }
 
 const updatePaymentIntentStatus = `-- name: UpdatePaymentIntentStatus :one

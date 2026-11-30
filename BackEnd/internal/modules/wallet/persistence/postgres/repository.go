@@ -351,6 +351,88 @@ func (r *Repository) ListPaymentAllocationsByIntentID(ctx context.Context, inten
 	return res, nil
 }
 
+// GetPaymentIntentByBankReferenceForUpdate locks and returns a payment intent by bank_reference, or (nil, nil) if not found.
+func (r *Repository) GetPaymentIntentByBankReferenceForUpdate(ctx context.Context, bankRef string) (*domain.PaymentIntent, error) {
+	row, err := r.queries(ctx).GetPaymentIntentByBankReferenceForUpdate(ctx, toPGText(bankRef))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, db.MapPgError(err)
+	}
+	intent := toDomainPaymentIntent(row)
+	return &intent, nil
+}
+
+// InsertBankReceiptIfNotExists inserts a bank receipt using ON CONFLICT (provider_tx_id) DO NOTHING.
+// Returns (receipt, true, nil) on insert, or (zero, false, nil) if provider_tx_id already exists.
+func (r *Repository) InsertBankReceiptIfNotExists(ctx context.Context, receipt domain.BankReceipt) (domain.BankReceipt, bool, error) {
+	row, err := r.queries(ctx).InsertBankReceiptIfNotExists(ctx, sqlcgen.InsertBankReceiptIfNotExistsParams{
+		ID:               receipt.ID,
+		Provider:         receipt.Provider,
+		ProviderTxID:     receipt.ProviderTxID,
+		ReceivingAccount: receipt.ReceivingAccount,
+		Amount:           receipt.Amount,
+		Currency:         receipt.Currency,
+		ParsedReference:  toPGText(receipt.ParsedReference),
+		TransferContent:  toPGText(receipt.TransferContent),
+		RawPayloadHash:   receipt.RawPayloadHash,
+		Status:           string(receipt.Status),
+		ReceivedAt:       receipt.ReceivedAt,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.BankReceipt{}, false, nil
+		}
+		return domain.BankReceipt{}, false, db.MapPgError(err)
+	}
+	return toDomainBankReceipt(row), true, nil
+}
+
+// GetBankReceiptByProviderTxID retrieves a bank receipt by provider_tx_id.
+func (r *Repository) GetBankReceiptByProviderTxID(ctx context.Context, providerTxID string) (domain.BankReceipt, error) {
+	row, err := r.queries(ctx).GetBankReceiptByProviderTxID(ctx, providerTxID)
+	if err != nil {
+		return domain.BankReceipt{}, db.MapPgError(err)
+	}
+	return toDomainBankReceipt(row), nil
+}
+
+// UpdateBankReceiptOutcome updates a bank receipt's status and linked payment_intent/customer IDs.
+func (r *Repository) UpdateBankReceiptOutcome(ctx context.Context, id uuid.UUID, status domain.BankReceiptStatus, matchedIntentID, creditedCustomerID *uuid.UUID) (domain.BankReceipt, error) {
+	row, err := r.queries(ctx).UpdateBankReceiptOutcome(ctx, sqlcgen.UpdateBankReceiptOutcomeParams{
+		ID:                     id,
+		Status:                 string(status),
+		MatchedPaymentIntentID: matchedIntentID,
+		CreditedCustomerID:     creditedCustomerID,
+	})
+	if err != nil {
+		return domain.BankReceipt{}, db.MapPgError(err)
+	}
+	return toDomainBankReceipt(row), nil
+}
+
+func toDomainBankReceipt(row sqlcgen.BankReceipt) domain.BankReceipt {
+	return domain.BankReceipt{
+		ID:                     row.ID,
+		Provider:               row.Provider,
+		ProviderTxID:           row.ProviderTxID,
+		ReceivingAccount:       row.ReceivingAccount,
+		Amount:                 row.Amount,
+		Currency:               strings.TrimSpace(row.Currency),
+		ParsedReference:        fromPGText(row.ParsedReference),
+		TransferContent:        fromPGText(row.TransferContent),
+		RawPayloadHash:         row.RawPayloadHash,
+		Status:                 domain.BankReceiptStatus(row.Status),
+		MatchedPaymentIntentID: row.MatchedPaymentIntentID,
+		CreditedCustomerID:     row.CreditedCustomerID,
+		ReceivedAt:             row.ReceivedAt,
+		ReconciledBy:           row.ReconciledBy,
+		ReconciledAt:           row.ReconciledAt,
+		ReconcileNote:          fromPGText(row.ReconcileNote),
+	}
+}
+
 func toDomainPaymentIntent(row sqlcgen.PaymentIntent) domain.PaymentIntent {
 	return domain.PaymentIntent{
 		ID:             row.ID,

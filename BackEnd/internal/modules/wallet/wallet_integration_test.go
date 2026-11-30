@@ -699,3 +699,186 @@ func TestPaymentIntentsWalletOnlySplitCancelExpiryAndGroupHook(t *testing.T) {
 	require.NoError(t, env.pool.QueryRow(ctx, `SELECT status FROM payment_intents WHERE id = $1`, g2IntentRes.Intent.ID).Scan(&piStatus))
 	require.Equal(t, "cancelled", piStatus)
 }
+
+func TestSePayWebhookSettlementDedupeLateAndMismatch(t *testing.T) {
+	env := setupWalletTestEnv(t)
+	ctx := context.Background()
+
+	aliceUID, aliceCID := env.seedUserAndCustomer(t, "Alice", "alice-sepay@example.com", true)
+	accUID := env.seedStaff(t, "Accountant", "acc-sepay@hotel.local", "wallet.deposit", "payment.record")
+	env.principals["alice"] = auth.Principal{UserID: aliceUID, Kind: "customer"}
+	env.principals["acc"] = auth.Principal{UserID: accUID, Kind: "staff"}
+
+	// Fund Alice with 1,500,000 VND.
+	_, err := env.walletSvc.ManualDeposit(ctx, env.principals["acc"], walletapp.ManualDepositParams{
+		CustomerID:     aliceCID,
+		Amount:         decimal.NewFromInt(1500000),
+		Note:           "topup for sepay tests",
+		IdempotencyKey: "sepay-fund-1",
+	})
+	require.NoError(t, err)
+
+	// 1. Invalid Apikey -> 401 and 0 bank_receipts rows.
+	badPayload := `{"id":1001,"gateway":"VCB","transactionDate":"2026-06-01 10:05:00","accountNumber":"0123456789","transferType":"in","transferAmount":1000000,"content":"HMS1234567890","code":"HMS1234567890"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/sepay", bytes.NewBufferString(badPayload))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Apikey wrong-secret")
+	rec := httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+
+	var receiptCount int
+	require.NoError(t, env.pool.QueryRow(ctx, `SELECT COUNT(*) FROM bank_receipts`).Scan(&receiptCount))
+	require.Equal(t, 0, receiptCount)
+
+	// 2. Split payment (wallet 1,200,000 + SePay 1,800,000) for 3-room group (3 x 1,000,000 = 3,000,000).
+	groupID := uuid.New()
+	_, err = env.pool.Exec(ctx, `
+		INSERT INTO booking_groups (id, reference_code, customer_id, status, idempotency_key)
+		VALUES ($1, 'GRP-SEP01', $2, 'pending', 'grp-sep-1')
+	`, groupID, aliceCID)
+	require.NoError(t, err)
+	c1 := env.seedPendingBooking(t, aliceCID, &groupID, decimal.NewFromInt(1000000))
+	c2 := env.seedPendingBooking(t, aliceCID, &groupID, decimal.NewFromInt(1000000))
+	c3 := env.seedPendingBooking(t, aliceCID, &groupID, decimal.NewFromInt(1000000))
+
+	piRes, err := env.walletSvc.CreatePaymentIntent(ctx, env.principals["alice"], walletapp.CreatePaymentIntentParams{
+		BookingGroupID: &groupID,
+		WalletAmount:   decimal.NewFromInt(1200000),
+		IdempotencyKey: "pi-sep-grp-1",
+	})
+	require.NoError(t, err)
+	require.Equal(t, domain.PaymentIntentStatusAwaitingBankTransfer, piRes.Intent.Status)
+	require.True(t, piRes.Intent.BankAmount.Equal(decimal.NewFromInt(1800000)))
+
+	// Valid SePay webhook arrives.
+	validPayload := fmt.Sprintf(
+		`{"id":2001,"gateway":"VCB","transactionDate":"2026-06-01 10:06:00","accountNumber":"0123456789","transferType":"in","transferAmount":1800000,"content":"CK %s","code":"%s"}`,
+		piRes.Intent.BankReference, piRes.Intent.BankReference,
+	)
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/sepay", bytes.NewBufferString(validPayload))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Apikey test-sepay-secret")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var hookRes walletapp.SePayWebhookResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &hookRes))
+	require.True(t, hookRes.Success)
+	require.False(t, hookRes.Duplicate)
+	require.Equal(t, domain.BankReceiptStatusMatched, hookRes.Receipt.Status)
+
+	// Wallet held_balance is now 0, available_balance is 300,000.
+	w, err := env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.NoError(t, err)
+	require.True(t, w.HeldBalance.Equal(decimal.Zero))
+	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(300000)))
+
+	// All 3 child bookings and group are confirmed, and each child's allocations sum to 1,000,000.
+	for _, bid := range []uuid.UUID{c1, c2, c3} {
+		b, err := env.bookingSvc.GetBookingByID(ctx, bid)
+		require.NoError(t, err)
+		require.Equal(t, bookingapp.BookingStatus("confirmed"), b.Status)
+
+		var allocSum decimal.Decimal
+		require.NoError(t, env.pool.QueryRow(ctx, `SELECT COALESCE(SUM(amount), 0) FROM payment_allocations WHERE booking_id = $1`, bid).Scan(&allocSum))
+		require.True(t, allocSum.Equal(decimal.NewFromInt(1000000)), "child %s alloc sum = %s", bid, allocSum)
+	}
+
+	// 3. Duplicate webhook (same provider_tx_id = 2001) -> 200 idempotent, 0 extra ledger entries.
+	var ledgerCountBefore int
+	require.NoError(t, env.pool.QueryRow(ctx, `SELECT COUNT(*) FROM wallet_ledger_entries`).Scan(&ledgerCountBefore))
+
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/sepay", bytes.NewBufferString(validPayload))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Apikey test-sepay-secret")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var dupRes walletapp.SePayWebhookResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &dupRes))
+	require.True(t, dupRes.Duplicate)
+
+	var ledgerCountAfter int
+	require.NoError(t, env.pool.QueryRow(ctx, `SELECT COUNT(*) FROM wallet_ledger_entries`).Scan(&ledgerCountAfter))
+	require.Equal(t, ledgerCountBefore, ledgerCountAfter)
+
+	// 4. Late transfer: create split intent (wallet 200,000 + bank 800,000), expire it, then deliver late webhook.
+	lateBk := env.seedPendingBooking(t, aliceCID, nil, decimal.NewFromInt(1000000))
+	latePI, err := env.walletSvc.CreatePaymentIntent(ctx, env.principals["alice"], walletapp.CreatePaymentIntentParams{
+		BookingID:      &lateBk,
+		WalletAmount:   decimal.NewFromInt(200000),
+		IdempotencyKey: "pi-late-1",
+	})
+	require.NoError(t, err)
+
+	env.clk.Advance(20 * time.Minute)
+	expiredN, err := env.walletSvc.ScanAndExpireIntentsOnce(ctx, 20)
+	require.NoError(t, err)
+	require.Equal(t, 1, expiredN)
+
+	// Wallet hold was released -> available is 300,000, held is 0.
+	w, _ = env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(300000)))
+	require.True(t, w.HeldBalance.Equal(decimal.Zero))
+
+	latePayload := fmt.Sprintf(
+		`{"id":3001,"gateway":"VCB","transactionDate":"2026-06-01 10:30:00","accountNumber":"0123456789","transferType":"in","transferAmount":800000,"content":"Late %s","code":"%s"}`,
+		latePI.Intent.BankReference, latePI.Intent.BankReference,
+	)
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/sepay", bytes.NewBufferString(latePayload))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Apikey test-sepay-secret")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var lateRes walletapp.SePayWebhookResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &lateRes))
+	require.Equal(t, domain.BankReceiptStatusLateCreditedWallet, lateRes.Receipt.Status)
+
+	// Available balance = 300,000 + 800,000 = 1,100,000; booking is NOT confirmed.
+	w, _ = env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(1100000)))
+	bLate, _ := env.bookingSvc.GetBookingByID(ctx, lateBk)
+	require.NotEqual(t, bookingapp.BookingStatus("confirmed"), bLate.Status)
+
+	// Replaying late webhook 3001 does NOT credit again.
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/sepay", bytes.NewBufferString(latePayload))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Apikey test-sepay-secret")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	w, _ = env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(1100000)))
+
+	// 5. Amount mismatch -> unmatched, zero wallet/booking changes.
+	mismatchBk := env.seedPendingBooking(t, aliceCID, nil, decimal.NewFromInt(1000000))
+	mismatchPI, err := env.walletSvc.CreatePaymentIntent(ctx, env.principals["alice"], walletapp.CreatePaymentIntentParams{
+		BookingID:      &mismatchBk,
+		WalletAmount:   decimal.Zero,
+		IdempotencyKey: "pi-mismatch-1",
+	})
+	require.NoError(t, err)
+
+	mismatchPayload := fmt.Sprintf(
+		`{"id":4001,"gateway":"VCB","transactionDate":"2026-06-01 10:35:00","accountNumber":"0123456789","transferType":"in","transferAmount":999000,"content":"Wrong amt %s","code":"%s"}`,
+		mismatchPI.Intent.BankReference, mismatchPI.Intent.BankReference,
+	)
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/sepay", bytes.NewBufferString(mismatchPayload))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Apikey test-sepay-secret")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var mismatchRes walletapp.SePayWebhookResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &mismatchRes))
+	require.Equal(t, domain.BankReceiptStatusUnmatched, mismatchRes.Receipt.Status)
+
+	w, _ = env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(1100000)))
+}

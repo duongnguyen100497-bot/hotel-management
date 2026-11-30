@@ -1910,6 +1910,18 @@ paths:
         "409":
           description: Payment intent cannot be cancelled in its current status
 
+  /api/v1/webhooks/sepay:
+    post:
+      summary: Receive incoming SePay bank transfer webhook (`Authorization: Apikey <secret>`)
+      operationId: handleSePayWebhook
+      tags:
+        - Payments
+      responses:
+        "200":
+          description: Webhook processed (matched, late_credited_wallet, unmatched, rejected, or idempotent duplicate)
+        "401":
+          description: Invalid or missing SePay API key
+
 components:
   securitySchemes:
     BearerAuth:

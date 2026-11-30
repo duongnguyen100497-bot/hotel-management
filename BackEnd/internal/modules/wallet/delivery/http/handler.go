@@ -1,6 +1,8 @@
 package http
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -32,6 +34,9 @@ func NewHandler(service *walletapp.Service, authz rbacapp.Authorizer) *Handler {
 
 // RegisterRoutes mounts wallet and payment routes under /api/v1.
 func (h *Handler) RegisterRoutes(api *gin.RouterGroup, authMiddleware gin.HandlerFunc) {
+	// Provider-authenticated incoming SePay webhook (uses Authorization: Apikey <secret>, NOT JWT).
+	api.POST("/webhooks/sepay", h.handleSePayWebhook)
+
 	authed := api.Group("")
 	authed.Use(authMiddleware)
 	{
@@ -307,6 +312,33 @@ func (h *Handler) handleCancelPaymentIntent(c *gin.Context) {
 		return
 	}
 	platformhttp.WriteJSON(c, http.StatusOK, intent)
+}
+
+func (h *Handler) handleSePayWebhook(c *gin.Context) {
+	authHeader := c.GetHeader("Authorization")
+	if err := h.service.VerifySePayAuthorization(authHeader); err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	rawBody, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("failed to read webhook payload"))
+		return
+	}
+
+	var payload walletapp.SePayWebhookPayload
+	if err := json.Unmarshal(rawBody, &payload); err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid JSON webhook payload"))
+		return
+	}
+
+	res, err := h.service.HandleSePayWebhook(c.Request.Context(), authHeader, rawBody, payload)
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, res)
 }
 
 func parseOptionalUUIDQuery(c *gin.Context, param string) (*uuid.UUID, error) {

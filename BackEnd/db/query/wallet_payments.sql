@@ -177,3 +177,41 @@ SELECT id, payment_intent_id, booking_id, wallet_ledger_entry_id, bank_receipt_i
 FROM payment_allocations
 WHERE payment_intent_id = $1
 ORDER BY settled_at ASC, id ASC;
+
+-- name: GetPaymentIntentByBankReferenceForUpdate :one
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+FROM payment_intents
+WHERE bank_reference = $1
+FOR UPDATE;
+
+-- name: InsertBankReceiptIfNotExists :one
+INSERT INTO bank_receipts (
+    id,
+    provider,
+    provider_tx_id,
+    receiving_account,
+    amount,
+    currency,
+    parsed_reference,
+    transfer_content,
+    raw_payload_hash,
+    status,
+    received_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
+)
+ON CONFLICT (provider_tx_id) DO NOTHING
+RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note;
+
+-- name: GetBankReceiptByProviderTxID :one
+SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+FROM bank_receipts
+WHERE provider_tx_id = $1;
+
+-- name: UpdateBankReceiptOutcome :one
+UPDATE bank_receipts
+SET status                    = $2,
+    matched_payment_intent_id = $3,
+    credited_customer_id      = $4
+WHERE id = $1
+RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note;

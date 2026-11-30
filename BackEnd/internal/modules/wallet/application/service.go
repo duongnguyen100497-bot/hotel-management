@@ -68,6 +68,11 @@ type Repository interface {
 
 	InsertPaymentAllocation(ctx context.Context, alloc domain.PaymentAllocation) (domain.PaymentAllocation, error)
 	ListPaymentAllocationsByIntentID(ctx context.Context, intentID uuid.UUID) ([]domain.PaymentAllocation, error)
+
+	GetPaymentIntentByBankReferenceForUpdate(ctx context.Context, bankRef string) (*domain.PaymentIntent, error)
+	InsertBankReceiptIfNotExists(ctx context.Context, receipt domain.BankReceipt) (domain.BankReceipt, bool, error)
+	GetBankReceiptByProviderTxID(ctx context.Context, providerTxID string) (domain.BankReceipt, error)
+	UpdateBankReceiptOutcome(ctx context.Context, id uuid.UUID, status domain.BankReceiptStatus, matchedIntentID, creditedCustomerID *uuid.UUID) (domain.BankReceipt, error)
 }
 
 // SePayConfig holds SePay incoming webhook verification and receiving account settings.
