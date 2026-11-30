@@ -39,6 +39,9 @@ import (
 	rbacapp "github.com/trandinh0506/hotel-management/backend/internal/modules/rbac/application"
 	rbachttp "github.com/trandinh0506/hotel-management/backend/internal/modules/rbac/delivery/http"
 	rbacpg "github.com/trandinh0506/hotel-management/backend/internal/modules/rbac/persistence/postgres"
+	reportingapp "github.com/trandinh0506/hotel-management/backend/internal/modules/reporting/application"
+	reportinghttp "github.com/trandinh0506/hotel-management/backend/internal/modules/reporting/delivery/http"
+	reportingpg "github.com/trandinh0506/hotel-management/backend/internal/modules/reporting/persistence/postgres"
 	stayopsapp "github.com/trandinh0506/hotel-management/backend/internal/modules/stayops/application"
 	stayopshttp "github.com/trandinh0506/hotel-management/backend/internal/modules/stayops/delivery/http"
 	stayopspg "github.com/trandinh0506/hotel-management/backend/internal/modules/stayops/persistence/postgres"
@@ -205,6 +208,17 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		sysClock,
 		idGen,
 	).WithLogger(logger)
+	reportingSvc := reportingapp.NewService(
+		txRunner,
+		reportingpg.NewRepository(pool),
+		propertySvc,
+		propertySvc,
+		stayopsSvc,
+		rbacSvc,
+		auditSvc,
+		sysClock,
+		idGen,
+	).WithLogger(logger)
 	outboxWorker.Register(mediaapp.EventMediaObjectDeleteRequested, mediaSvc.HandleObjectDeleteRequested)
 
 	workerWG.Add(1)
@@ -231,6 +245,12 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		walletSvc.RunIntentExpiryWorker(workerCtx, 10*time.Second)
 	}()
 
+	workerWG.Add(1)
+	go func() {
+		defer workerWG.Done()
+		reportingSvc.RunOccupancyScheduler(workerCtx, time.Minute)
+	}()
+
 	authMiddleware := auth.AuthenticatorMiddleware(tokenManager, identitySvc)
 	identityHandler := identityhttp.NewHandler(identityhttp.HandlerConfig{
 		Service:      identitySvc,
@@ -250,6 +270,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	bookingHandler := bookinghttp.NewHandler(bookingSvc, rbacSvc)
 	walletHandler := wallethttp.NewHandler(walletSvc, rbacSvc)
 	stayopsHandler := stayopshttp.NewHandler(stayopsSvc, rbacSvc)
+	reportingHandler := reportinghttp.NewHandler(reportingSvc, rbacSvc)
 
 	router := platformhttp.NewRouter(platformhttp.RouterConfig{
 		Logger:             logger,
@@ -267,6 +288,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		bookingHandler.RegisterRoutes(api, authMiddleware)
 		walletHandler.RegisterRoutes(api, authMiddleware)
 		stayopsHandler.RegisterRoutes(api, authMiddleware)
+		reportingHandler.RegisterRoutes(api, authMiddleware)
 	})
 
 	srv := &http.Server{

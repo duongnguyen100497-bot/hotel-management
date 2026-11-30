@@ -2202,6 +2202,50 @@ paths:
         "200":
           description: Cursor-paginated customer invoices
 
+  /api/v1/reports/occupancy:
+    get:
+      summary: Get daily 19:00 occupancy snapshot report aggregated by period (`report.read`)
+      operationId: getOccupancyReport
+      tags:
+        - Reporting
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: period
+          in: query
+          schema:
+            type: string
+            enum:
+              - daily
+              - weekly
+              - monthly
+              - quarterly
+              - yearly
+            default: daily
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: Aggregated occupancy report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OccupancyReport"
+        "403":
+          description: Forbidden
+        "422":
+          description: Validation error
+
 components:
   securitySchemes:
     BearerAuth:
@@ -3064,3 +3108,116 @@ components:
         createdAt:
           type: string
           format: date-time
+
+    DailyOccupancySnapshot:
+      type: object
+      required:
+        - id
+        - businessDate
+        - capturedAt
+        - totalRooms
+        - maintenanceRooms
+        - availableRooms
+        - occupiedRooms
+        - occupancyRate
+        - isBackfilled
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        businessDate:
+          type: string
+          format: date
+        capturedAt:
+          type: string
+          format: date-time
+        totalRooms:
+          type: integer
+        maintenanceRooms:
+          type: integer
+        availableRooms:
+          type: integer
+        occupiedRooms:
+          type: integer
+        occupancyRate:
+          type: string
+        isBackfilled:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+
+    OccupancyBucket:
+      type: object
+      required:
+        - periodKey
+        - startDate
+        - endDate
+        - dateCount
+        - totalOccupiedRoomDays
+        - totalAvailableRoomDays
+        - averageOccupancyRate
+        - days
+      properties:
+        periodKey:
+          type: string
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          format: date
+        dateCount:
+          type: integer
+        totalOccupiedRoomDays:
+          type: integer
+        totalAvailableRoomDays:
+          type: integer
+        averageOccupancyRate:
+          type: string
+        days:
+          type: array
+          items:
+            $ref: "#/components/schemas/DailyOccupancySnapshot"
+
+    OccupancyReport:
+      type: object
+      required:
+        - period
+        - from
+        - to
+        - timezone
+        - dateCount
+        - totalOccupiedRoomDays
+        - totalAvailableRoomDays
+        - averageOccupancyRate
+        - buckets
+        - days
+      properties:
+        period:
+          type: string
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        timezone:
+          type: string
+        dateCount:
+          type: integer
+        totalOccupiedRoomDays:
+          type: integer
+        totalAvailableRoomDays:
+          type: integer
+        averageOccupancyRate:
+          type: string
+        buckets:
+          type: array
+          items:
+            $ref: "#/components/schemas/OccupancyBucket"
+        days:
+          type: array
+          items:
+            $ref: "#/components/schemas/DailyOccupancySnapshot"
