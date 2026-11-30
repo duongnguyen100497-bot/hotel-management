@@ -177,6 +177,56 @@ type HotelSetting struct {
 	Version                  int32       `json:"version"`
 }
 
+type Invoice struct {
+	ID                 uuid.UUID      `json:"id"`
+	ReferenceCode      string         `json:"reference_code"`
+	BookingID          uuid.UUID      `json:"booking_id"`
+	StayID             uuid.UUID      `json:"stay_id"`
+	CustomerID         uuid.UUID      `json:"customer_id"`
+	Currency           string         `json:"currency"`
+	SubtotalAmount     pgtype.Numeric `json:"subtotal_amount"`
+	VatAmount          pgtype.Numeric `json:"vat_amount"`
+	TotalAmount        pgtype.Numeric `json:"total_amount"`
+	AlreadyPaidAmount  pgtype.Numeric `json:"already_paid_amount"`
+	RemainingDueAmount pgtype.Numeric `json:"remaining_due_amount"`
+	Status             string         `json:"status"`
+	IssuedAt           time.Time      `json:"issued_at"`
+	PaidAt             *time.Time     `json:"paid_at"`
+	CreatedAt          time.Time      `json:"created_at"`
+	UpdatedAt          time.Time      `json:"updated_at"`
+	Version            int32          `json:"version"`
+}
+
+type InvoiceLine struct {
+	ID                   uuid.UUID      `json:"id"`
+	InvoiceID            uuid.UUID      `json:"invoice_id"`
+	LineNo               int16          `json:"line_no"`
+	LineType             string         `json:"line_type"`
+	Description          string         `json:"description"`
+	Quantity             pgtype.Numeric `json:"quantity"`
+	UnitPrice            pgtype.Numeric `json:"unit_price"`
+	VatRate              pgtype.Numeric `json:"vat_rate"`
+	SubtotalAmount       pgtype.Numeric `json:"subtotal_amount"`
+	VatAmount            pgtype.Numeric `json:"vat_amount"`
+	LineTotal            pgtype.Numeric `json:"line_total"`
+	ServiceConsumptionID *uuid.UUID     `json:"service_consumption_id"`
+}
+
+type InvoicePayment struct {
+	ID                  uuid.UUID      `json:"id"`
+	ReferenceCode       string         `json:"reference_code"`
+	InvoiceID           uuid.UUID      `json:"invoice_id"`
+	BookingID           uuid.UUID      `json:"booking_id"`
+	Method              string         `json:"method"`
+	Amount              pgtype.Numeric `json:"amount"`
+	Currency            string         `json:"currency"`
+	WalletLedgerEntryID *uuid.UUID     `json:"wallet_ledger_entry_id"`
+	IdempotencyKey      string         `json:"idempotency_key"`
+	Note                string         `json:"note"`
+	RecordedBy          uuid.UUID      `json:"recorded_by"`
+	RecordedAt          time.Time      `json:"recorded_at"`
+}
+
 type MediaAsset struct {
 	ID         uuid.UUID   `json:"id"`
 	ObjectKey  string      `json:"object_key"`
@@ -368,6 +418,37 @@ type ServiceCatalog struct {
 	CreatedAt   time.Time      `json:"created_at"`
 	UpdatedAt   time.Time      `json:"updated_at"`
 	Version     int32          `json:"version"`
+}
+
+type Stay struct {
+	ID           uuid.UUID  `json:"id"`
+	BookingID    uuid.UUID  `json:"booking_id"`
+	RoomID       uuid.UUID  `json:"room_id"`
+	CheckedInAt  time.Time  `json:"checked_in_at"`
+	CheckedOutAt *time.Time `json:"checked_out_at"`
+	CheckedInBy  uuid.UUID  `json:"checked_in_by"`
+	CheckedOutBy *uuid.UUID `json:"checked_out_by"`
+	Note         string     `json:"note"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	Version      int32      `json:"version"`
+}
+
+type StayServiceConsumption struct {
+	ID                  uuid.UUID      `json:"id"`
+	StayID              uuid.UUID      `json:"stay_id"`
+	ServiceID           *uuid.UUID     `json:"service_id"`
+	ServiceNameSnapshot string         `json:"service_name_snapshot"`
+	UnitPriceSnapshot   pgtype.Numeric `json:"unit_price_snapshot"`
+	VatRateID           uuid.UUID      `json:"vat_rate_id"`
+	VatRateSnapshot     pgtype.Numeric `json:"vat_rate_snapshot"`
+	Quantity            pgtype.Numeric `json:"quantity"`
+	SubtotalAmount      pgtype.Numeric `json:"subtotal_amount"`
+	VatAmount           pgtype.Numeric `json:"vat_amount"`
+	TotalAmount         pgtype.Numeric `json:"total_amount"`
+	ConsumedAt          time.Time      `json:"consumed_at"`
+	AddedBy             uuid.UUID      `json:"added_by"`
+	CreatedAt           time.Time      `json:"created_at"`
 }
 
 type User struct {

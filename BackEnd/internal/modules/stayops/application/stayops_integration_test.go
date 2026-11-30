@@ -1,0 +1,409 @@
+package application_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/shopspring/decimal"
+	auditapp "github.com/trandinh0506/hotel-management/backend/internal/modules/audit/application"
+	auditpg "github.com/trandinh0506/hotel-management/backend/internal/modules/audit/persistence/postgres"
+	bookingapp "github.com/trandinh0506/hotel-management/backend/internal/modules/booking/application"
+	bookingpg "github.com/trandinh0506/hotel-management/backend/internal/modules/booking/persistence/postgres"
+	identityapp "github.com/trandinh0506/hotel-management/backend/internal/modules/identity/application"
+	identitypg "github.com/trandinh0506/hotel-management/backend/internal/modules/identity/persistence/postgres"
+	peopleapp "github.com/trandinh0506/hotel-management/backend/internal/modules/people/application"
+	peoplepg "github.com/trandinh0506/hotel-management/backend/internal/modules/people/persistence/postgres"
+	pricingapp "github.com/trandinh0506/hotel-management/backend/internal/modules/pricing/application"
+	pricingpg "github.com/trandinh0506/hotel-management/backend/internal/modules/pricing/persistence/postgres"
+	propertyapp "github.com/trandinh0506/hotel-management/backend/internal/modules/property/application"
+	propertypg "github.com/trandinh0506/hotel-management/backend/internal/modules/property/persistence/postgres"
+	rbacapp "github.com/trandinh0506/hotel-management/backend/internal/modules/rbac/application"
+	rbacpg "github.com/trandinh0506/hotel-management/backend/internal/modules/rbac/persistence/postgres"
+	stayopsapp "github.com/trandinh0506/hotel-management/backend/internal/modules/stayops/application"
+	stayopshttp "github.com/trandinh0506/hotel-management/backend/internal/modules/stayops/delivery/http"
+	stayopspg "github.com/trandinh0506/hotel-management/backend/internal/modules/stayops/persistence/postgres"
+	walletapp "github.com/trandinh0506/hotel-management/backend/internal/modules/wallet/application"
+	walletpg "github.com/trandinh0506/hotel-management/backend/internal/modules/wallet/persistence/postgres"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/apperror"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/auth"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/clock"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/db"
+	platformhttp "github.com/trandinh0506/hotel-management/backend/internal/platform/http"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/id"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/testutil"
+)
+
+type stayopsHarness struct {
+	pool        *pgxpool.Pool
+	clk         *clock.FixedClock
+	txRunner    *db.PgxTxRunner
+	auditSvc    *auditapp.Service
+	identitySvc *identityapp.Service
+	rbacSvc     *rbacapp.Service
+	peopleSvc   *peopleapp.Service
+	propertySvc *propertyapp.Service
+	pricingSvc  *pricingapp.Service
+	bookingSvc  *bookingapp.Service
+	walletSvc   *walletapp.Service
+	stayopsSvc  *stayopsapp.Service
+	admin       auth.Principal
+	customerA   auth.Principal
+	customerAID uuid.UUID
+	customerB   auth.Principal
+	customerBID uuid.UUID
+	roomTypeID  uuid.UUID
+	room1ID     uuid.UUID
+	room2ID     uuid.UUID
+}
+
+func setupStayOpsHarness(t *testing.T) *stayopsHarness {
+	t.Helper()
+	ctx := context.Background()
+	pgEnv := testutil.StartPostgres(t)
+	pool := pgEnv.Pool
+
+	txRunner := db.NewTxRunner(pool)
+	clk := clock.NewFixed(time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC))
+	idGen := id.NewUUIDGenerator()
+
+	auditSvc := auditapp.NewService(auditpg.NewRepository(pool), clk, idGen)
+	tokenMgr := auth.NewTokenManager("test-access-secret-32-bytes-long!!", 15*time.Minute, 7*24*time.Hour, clk)
+	identitySvc := identityapp.NewService(txRunner, identitypg.NewRepository(pool), auditSvc, auditSvc, clk, idGen).
+		WithTokenManager(tokenMgr)
+	rbacSvc := rbacapp.NewService(txRunner, rbacpg.NewRepository(pool), identitySvc, auditSvc, clk, idGen)
+	if err := rbacSvc.SeedRBAC(ctx); err != nil {
+		t.Fatalf("seed rbac: %v", err)
+	}
+	peopleSvc := peopleapp.NewService(txRunner, peoplepg.NewRepository(pool), identitySvc, rbacSvc, auditSvc, auditSvc, clk, idGen)
+	identitySvc.SetCustomerRegistrationHook(peopleSvc)
+	propertySvc := propertyapp.NewService(txRunner, propertypg.NewRepository(pool), rbacSvc, auditSvc, clk, idGen)
+	pricingSvc := pricingapp.NewService(txRunner, pricingpg.NewRepository(pool), propertySvc, rbacSvc, auditSvc, clk, idGen)
+	bookingSvc := bookingapp.NewService(txRunner, bookingpg.NewRepository(pool), propertySvc, propertySvc, pricingSvc, peopleSvc, rbacSvc, auditSvc, auditSvc, clk, idGen)
+	walletSvc := walletapp.NewService(txRunner, walletpg.NewRepository(pool), peopleSvc, bookingSvc, rbacSvc, auditSvc, auditSvc, clk, idGen)
+	peopleSvc.SetWalletProvisionerHook(walletSvc)
+	bookingSvc.SetLifecycleHook(walletSvc)
+
+	stayopsSvc := stayopsapp.NewService(
+		txRunner,
+		stayopspg.NewRepository(pool),
+		bookingSvc,
+		propertySvc,
+		propertySvc,
+		pricingSvc,
+		walletSvc,
+		peopleSvc,
+		rbacSvc,
+		auditSvc,
+		auditSvc,
+		clk,
+		idGen,
+	)
+
+	// Bootstrap Root Admin.
+	adminUser, err := rbacSvc.BootstrapRootAdmin(ctx, rbacapp.BootstrapAdminParams{
+		Email:       "admin@hotel.local",
+		Password:    "StrongPass!123",
+		DisplayName: "Root Admin",
+	})
+	if err != nil {
+		t.Fatalf("bootstrap admin: %v", err)
+	}
+	admin := auth.Principal{
+		UserID: adminUser.RootUserID,
+		Kind:   "staff",
+	}
+
+	// Register Customer A and Customer B.
+	regA, err := identitySvc.RegisterCustomer(ctx, identityapp.RegisterCustomerParams{
+		Email:       "cust-a@example.com",
+		Password:    "StrongPass!123",
+		DisplayName: "Nguyen Van A",
+		Phone:       "0901111111",
+	})
+	if err != nil {
+		t.Fatalf("register customer A: %v", err)
+	}
+	custA, err := peopleSvc.GetCustomerByUserID(ctx, regA.User.ID)
+	if err != nil {
+		t.Fatalf("get customer A: %v", err)
+	}
+
+	regB, err := identitySvc.RegisterCustomer(ctx, identityapp.RegisterCustomerParams{
+		Email:       "cust-b@example.com",
+		Password:    "StrongPass!123",
+		DisplayName: "Tran Thi B",
+		Phone:       "0902222222",
+	})
+	if err != nil {
+		t.Fatalf("register customer B: %v", err)
+	}
+	custB, err := peopleSvc.GetCustomerByUserID(ctx, regB.User.ID)
+	if err != nil {
+		t.Fatalf("get customer B: %v", err)
+	}
+
+	// Create 1 room type and 2 physical rooms.
+	rt, err := propertySvc.CreateRoomType(ctx, admin, propertyapp.CreateRoomTypeParams{
+		Code:            "DLX",
+		Name:            "Deluxe Room",
+		Capacity:        2,
+		BaseNightlyRate: decimal.NewFromInt(1_000_000),
+		Currency:        "VND",
+	})
+	if err != nil {
+		t.Fatalf("create room type: %v", err)
+	}
+	r1, err := propertySvc.CreateRoom(ctx, admin, propertyapp.CreateRoomParams{
+		RoomTypeID: rt.ID,
+		Code:       "101",
+		Name:       "Room 101",
+		Floor:      1,
+	})
+	if err != nil {
+		t.Fatalf("create room 101: %v", err)
+	}
+	r2, err := propertySvc.CreateRoom(ctx, admin, propertyapp.CreateRoomParams{
+		RoomTypeID: rt.ID,
+		Code:       "102",
+		Name:       "Room 102",
+		Floor:      1,
+	})
+	if err != nil {
+		t.Fatalf("create room 102: %v", err)
+	}
+
+	return &stayopsHarness{
+		pool:        pool,
+		clk:         clk,
+		txRunner:    txRunner,
+		auditSvc:    auditSvc,
+		identitySvc: identitySvc,
+		rbacSvc:     rbacSvc,
+		peopleSvc:   peopleSvc,
+		propertySvc: propertySvc,
+		pricingSvc:  pricingSvc,
+		bookingSvc:  bookingSvc,
+		walletSvc:   walletSvc,
+		stayopsSvc:  stayopsSvc,
+		admin:       admin,
+		customerA:   auth.Principal{UserID: regA.User.ID, Kind: "customer"},
+		customerAID: custA.ID,
+		customerB:   auth.Principal{UserID: regB.User.ID, Kind: "customer"},
+		customerBID: custB.ID,
+		roomTypeID:  rt.ID,
+		room1ID:     r1.ID,
+		room2ID:     r2.ID,
+	}
+}
+
+func errCode(err error) string {
+	var ae *apperror.Error
+	if errors.As(err, &ae) {
+		return ae.Code
+	}
+	return ""
+}
+
+func TestCheckInWorkflow(t *testing.T) {
+	ctx := context.Background()
+	h := setupStayOpsHarness(t)
+
+	// 1. Create a walk-in booking (staff-confirmed without prepayment).
+	walkInBooking, _, err := h.bookingSvc.CreateBooking(ctx, h.admin, bookingapp.CreateBookingParams{
+		CustomerID:     &h.customerAID,
+		RoomID:         &h.room1ID,
+		CheckIn:        "2026-12-01",
+		CheckOut:       "2026-12-03",
+		Adults:         2,
+		Children:       0,
+		IdempotencyKey: "walkin-bk-1",
+		RepresentativeGuest: bookingapp.GuestSnapshot{
+			FullName: "Nguyen Van A",
+			Phone:    "0901111111",
+		},
+	})
+	if err != nil {
+		t.Fatalf("create walk-in booking: %v", err)
+	}
+
+	// Pending booking cannot be checked in -> 409 Conflict, 0 DB changes.
+	_, err = h.stayopsSvc.CheckIn(ctx, h.admin, stayopsapp.CheckInParams{
+		BookingID: walkInBooking.ID,
+		Note:      "Should fail while pending",
+	})
+	if err == nil || errCode(err) != apperror.CodeConflict {
+		t.Fatalf("expected 409 conflict checking in pending booking, got: %v", err)
+	}
+	var stayCount int
+	if err := h.pool.QueryRow(ctx, `SELECT COUNT(*) FROM stays WHERE booking_id = $1`, walkInBooking.ID).Scan(&stayCount); err != nil {
+		t.Fatalf("query stays count: %v", err)
+	}
+	if stayCount != 0 {
+		t.Fatalf("expected 0 stays after rejected pending check-in, got %d", stayCount)
+	}
+
+	// Staff confirms walk-in booking (no prepayment).
+	walkInBooking, err = h.bookingSvc.ConfirmBooking(ctx, h.admin, walkInBooking.ID, "walk-in confirmed at front desk")
+	if err != nil {
+		t.Fatalf("confirm walk-in booking: %v", err)
+	}
+
+	// Customer cannot check in -> 403 Forbidden.
+	_, err = h.stayopsSvc.CheckIn(ctx, h.customerA, stayopsapp.CheckInParams{
+		BookingID: walkInBooking.ID,
+	})
+	if err == nil || errCode(err) != apperror.CodeForbidden {
+		t.Fatalf("expected 403 forbidden for customer check-in, got: %v", err)
+	}
+
+	// Put room 101 into maintenance -> check-in MUST fail with 409 and rollback booking status!
+	if _, err := h.propertySvc.TransitionMaintenance(ctx, h.admin, propertyapp.TransitionMaintenanceParams{
+		RoomID: h.room1ID,
+		Action: "enter",
+		Reason: "AC repair",
+	}); err != nil {
+		t.Fatalf("enter maintenance: %v", err)
+	}
+	_, err = h.stayopsSvc.CheckIn(ctx, h.admin, stayopsapp.CheckInParams{
+		BookingID: walkInBooking.ID,
+	})
+	if err == nil || errCode(err) != apperror.CodeConflict {
+		t.Fatalf("expected 409 conflict when room is in maintenance, got: %v", err)
+	}
+	// Verify full transaction rollback: booking is still confirmed, 0 stays exist.
+	reloadedBk, err := h.bookingSvc.GetBookingByID(ctx, walkInBooking.ID)
+	if err != nil {
+		t.Fatalf("reload booking: %v", err)
+	}
+	if reloadedBk.Status != "confirmed" {
+		t.Fatalf("expected booking to stay confirmed after rolled-back check-in, got %s", reloadedBk.Status)
+	}
+	if err := h.pool.QueryRow(ctx, `SELECT COUNT(*) FROM stays WHERE booking_id = $1`, walkInBooking.ID).Scan(&stayCount); err != nil {
+		t.Fatalf("query stays count: %v", err)
+	}
+	if stayCount != 0 {
+		t.Fatalf("expected 0 stays after rolled-back check-in, got %d", stayCount)
+	}
+
+	// Exit maintenance so room 101 is available again.
+	if _, err := h.propertySvc.MarkReady(ctx, h.admin, h.room1ID, "AC repaired", nil); err != nil {
+		t.Fatalf("mark room 101 ready: %v", err)
+	}
+
+	// Check-in walk-in confirmed booking succeeds!
+	checkInRes, err := h.stayopsSvc.CheckIn(ctx, h.admin, stayopsapp.CheckInParams{
+		BookingID: walkInBooking.ID,
+		Note:      "Walk-in guest arrived with 2 bags",
+	})
+	if err != nil {
+		t.Fatalf("check-in walk-in booking: %v", err)
+	}
+	if checkInRes.Stay.BookingID != walkInBooking.ID || checkInRes.Stay.RoomID != h.room1ID {
+		t.Fatalf("unexpected stay linkage: %+v", checkInRes.Stay)
+	}
+	if checkInRes.Booking.Status != "checked_in" {
+		t.Fatalf("expected booking checked_in, got %s", checkInRes.Booking.Status)
+	}
+	if checkInRes.Room.OperationalStatus != "occupied" {
+		t.Fatalf("expected room occupied, got %s", checkInRes.Room.OperationalStatus)
+	}
+
+	// Verify booking_status_history, room_state_history, and audit_events were recorded.
+	var bkHistCount, rmHistCount, auditCount int
+	if err := h.pool.QueryRow(ctx, `SELECT COUNT(*) FROM booking_status_history WHERE booking_id = $1 AND to_status = 'checked_in'`, walkInBooking.ID).Scan(&bkHistCount); err != nil {
+		t.Fatalf("query booking_status_history: %v", err)
+	}
+	if bkHistCount != 1 {
+		t.Fatalf("expected 1 checked_in booking_status_history row, got %d", bkHistCount)
+	}
+	if err := h.pool.QueryRow(ctx, `SELECT COUNT(*) FROM room_state_history WHERE room_id = $1 AND to_status = 'occupied'`, h.room1ID).Scan(&rmHistCount); err != nil {
+		t.Fatalf("query room_state_history: %v", err)
+	}
+	if rmHistCount != 1 {
+		t.Fatalf("expected 1 occupied room_state_history row, got %d", rmHistCount)
+	}
+	if err := h.pool.QueryRow(ctx, `SELECT COUNT(*) FROM audit_events WHERE action = 'stayops.checked_in' AND resource_id = $1`, checkInRes.Stay.ID).Scan(&auditCount); err != nil {
+		t.Fatalf("query audit_events: %v", err)
+	}
+	if auditCount != 1 {
+		t.Fatalf("expected 1 stayops.checked_in audit event, got %d", auditCount)
+	}
+
+	// Duplicate check-in -> 409 Conflict.
+	_, err = h.stayopsSvc.CheckIn(ctx, h.admin, stayopsapp.CheckInParams{
+		BookingID: walkInBooking.ID,
+	})
+	if err == nil || errCode(err) != apperror.CodeConflict {
+		t.Fatalf("expected 409 conflict on duplicate check-in, got: %v", err)
+	}
+
+	// 2. Online paid booking (paid via wallet) check-in via HTTP endpoint.
+	onlineBooking, _, err := h.bookingSvc.CreateBooking(ctx, h.admin, bookingapp.CreateBookingParams{
+		CustomerID:     &h.customerBID,
+		RoomID:         &h.room2ID,
+		CheckIn:        "2026-12-01",
+		CheckOut:       "2026-12-02",
+		Adults:         1,
+		Children:       0,
+		IdempotencyKey: "online-bk-1",
+		RepresentativeGuest: bookingapp.GuestSnapshot{
+			FullName: "Tran Thi B",
+			Phone:    "0902222222",
+		},
+	})
+	if err != nil {
+		t.Fatalf("create online booking: %v", err)
+	}
+	if _, err := h.walletSvc.ManualDeposit(ctx, h.admin, walletapp.ManualDepositParams{
+		CustomerID:     h.customerBID,
+		Amount:         decimal.NewFromInt(5_000_000),
+		Note:           "Top-up for online payment",
+		IdempotencyKey: "dep-cust-b-1",
+	}); err != nil {
+		t.Fatalf("deposit customer B: %v", err)
+	}
+	if _, err := h.walletSvc.CreatePaymentIntent(ctx, h.customerB, walletapp.CreatePaymentIntentParams{
+		BookingID:      &onlineBooking.ID,
+		WalletAmount:   onlineBooking.TotalAmount,
+		IdempotencyKey: "pay-online-bk-1",
+	}); err != nil {
+		t.Fatalf("pay online booking via wallet: %v", err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	handler := stayopshttp.NewHandler(h.stayopsSvc, h.rbacSvc)
+	router := platformhttp.NewRouter(platformhttp.RouterConfig{}, func(api *gin.RouterGroup) {
+		injectAdmin := func(c *gin.Context) {
+			c.Request = c.Request.WithContext(auth.WithPrincipal(c.Request.Context(), h.admin))
+			c.Next()
+		}
+		handler.RegisterRoutes(api, injectAdmin)
+	})
+
+	body, _ := json.Marshal(map[string]string{"note": "Checked in online paid guest"})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/bookings/"+onlineBooking.ID.String()+"/check-in", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected HTTP 201 on check-in, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Verify CountOccupiedStaysAt reports 2 occupied stays at 2026-12-01 19:00 UTC.
+	occCount, err := h.stayopsSvc.CountOccupiedStaysAt(ctx, time.Date(2026, 12, 1, 19, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("CountOccupiedStaysAt: %v", err)
+	}
+	if occCount != 2 {
+		t.Fatalf("expected 2 occupied stays at 19:00, got %d", occCount)
+	}
+}

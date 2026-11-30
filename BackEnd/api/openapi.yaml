@@ -2009,6 +2009,40 @@ paths:
         "409":
           description: Refund exceeds refundable settled amount (`refund_exceeds_settled`)
 
+  /api/v1/bookings/{id}/check-in:
+    post:
+      summary: Atomically check in a confirmed booking (`stay.check_in`, supports paid online and staff-confirmed walk-in bookings)
+      operationId: checkInBooking
+      tags:
+        - StayOps
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+      responses:
+        "201":
+          description: Guest checked in, stay created, booking marked checked_in, room marked occupied
+        "403":
+          description: Forbidden
+        "404":
+          description: Booking not found
+        "409":
+          description: Booking not confirmed, already checked in, or room not available
+
 components:
   securitySchemes:
     BearerAuth:

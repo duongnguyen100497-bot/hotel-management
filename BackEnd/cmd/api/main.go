@@ -39,6 +39,9 @@ import (
 	rbacapp "github.com/trandinh0506/hotel-management/backend/internal/modules/rbac/application"
 	rbachttp "github.com/trandinh0506/hotel-management/backend/internal/modules/rbac/delivery/http"
 	rbacpg "github.com/trandinh0506/hotel-management/backend/internal/modules/rbac/persistence/postgres"
+	stayopsapp "github.com/trandinh0506/hotel-management/backend/internal/modules/stayops/application"
+	stayopshttp "github.com/trandinh0506/hotel-management/backend/internal/modules/stayops/delivery/http"
+	stayopspg "github.com/trandinh0506/hotel-management/backend/internal/modules/stayops/persistence/postgres"
 	walletapp "github.com/trandinh0506/hotel-management/backend/internal/modules/wallet/application"
 	wallethttp "github.com/trandinh0506/hotel-management/backend/internal/modules/wallet/delivery/http"
 	walletpg "github.com/trandinh0506/hotel-management/backend/internal/modules/wallet/persistence/postgres"
@@ -187,6 +190,21 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		WithLogger(logger)
 	peopleSvc.SetWalletProvisionerHook(walletSvc)
 	bookingSvc.SetLifecycleHook(walletSvc)
+	stayopsSvc := stayopsapp.NewService(
+		txRunner,
+		stayopspg.NewRepository(pool),
+		bookingSvc,
+		propertySvc,
+		propertySvc,
+		pricingSvc,
+		walletSvc,
+		peopleSvc,
+		rbacSvc,
+		auditSvc,
+		auditSvc,
+		sysClock,
+		idGen,
+	).WithLogger(logger)
 	outboxWorker.Register(mediaapp.EventMediaObjectDeleteRequested, mediaSvc.HandleObjectDeleteRequested)
 
 	workerWG.Add(1)
@@ -231,6 +249,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	mediaHandler := mediahttp.NewHandler(mediaSvc, rbacSvc)
 	bookingHandler := bookinghttp.NewHandler(bookingSvc, rbacSvc)
 	walletHandler := wallethttp.NewHandler(walletSvc, rbacSvc)
+	stayopsHandler := stayopshttp.NewHandler(stayopsSvc, rbacSvc)
 
 	router := platformhttp.NewRouter(platformhttp.RouterConfig{
 		Logger:             logger,
@@ -247,6 +266,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		mediaHandler.RegisterRoutes(api, authMiddleware)
 		bookingHandler.RegisterRoutes(api, authMiddleware)
 		walletHandler.RegisterRoutes(api, authMiddleware)
+		stayopsHandler.RegisterRoutes(api, authMiddleware)
 	})
 
 	srv := &http.Server{
