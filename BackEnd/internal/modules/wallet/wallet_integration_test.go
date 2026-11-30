@@ -882,3 +882,76 @@ func TestSePayWebhookSettlementDedupeLateAndMismatch(t *testing.T) {
 	w, _ = env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
 	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(1100000)))
 }
+
+func TestAdminBankReceiptListAndManualReconcile(t *testing.T) {
+	env := setupWalletTestEnv(t)
+	ctx := context.Background()
+
+	_, aliceCID := env.seedUserAndCustomer(t, "Alice", "alice-rec@example.com", true)
+	accUID := env.seedStaff(t, "Accountant", "acc-rec@hotel.local", "payment.read", "payment.reconcile")
+	fdUID := env.seedStaff(t, "FrontDesk", "fd-rec@hotel.local", "payment.read")
+	env.principals["acc"] = auth.Principal{UserID: accUID, Kind: "staff"}
+	env.principals["fd"] = auth.Principal{UserID: fdUID, Kind: "staff"}
+
+	// Create an unmatched receipt via SePay webhook (unknown reference).
+	payload := `{"id":5001,"gateway":"VCB","transactionDate":"2026-06-01 11:00:00","accountNumber":"0123456789","transferType":"in","transferAmount":750000,"content":"Chuyen khoan sai ma","code":""}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/sepay", bytes.NewBufferString(payload))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Apikey test-sepay-secret")
+	rec := httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	// 1. Staff with payment.read lists unmatched bank receipts.
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/admin/bank-receipts", nil)
+	req.Header.Set("X-Test-Auth", "fd")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var listRes platformhttp.PageResponse[domain.BankReceipt]
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &listRes))
+	require.Len(t, listRes.Data, 1)
+	receiptID := listRes.Data[0].ID
+	require.Equal(t, domain.BankReceiptStatusUnmatched, listRes.Data[0].Status)
+
+	// 2. Front-desk without payment.reconcile gets 403.
+	recBody := fmt.Sprintf(`{"action":"credit_customer_wallet","customerId":"%s","note":"Verified bank statement"}`, aliceCID)
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/admin/bank-receipts/%s/reconcile", receiptID), bytes.NewBufferString(recBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Auth", "fd")
+	req.Header.Set("Idempotency-Key", "rec-fd-1")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusForbidden, rec.Code)
+
+	// 3. Accountant with payment.reconcile credits Alice's wallet -> 200.
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/admin/bank-receipts/%s/reconcile", receiptID), bytes.NewBufferString(recBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Auth", "acc")
+	req.Header.Set("Idempotency-Key", "rec-acc-1")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var recRes walletapp.ReconcileBankReceiptResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &recRes))
+	require.Equal(t, domain.BankReceiptStatusReconciled, recRes.Receipt.Status)
+	require.NotNil(t, recRes.Wallet)
+	require.True(t, recRes.Wallet.AvailableBalance.Equal(decimal.NewFromInt(750000)))
+	require.NotNil(t, recRes.Entry)
+	require.Equal(t, domain.LedgerEntrySepayDeposit, recRes.Entry.EntryType)
+
+	// 4. Reconciling the same receipt a 2nd time -> 409 Conflict, balance stays 750,000.
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/admin/bank-receipts/%s/reconcile", receiptID), bytes.NewBufferString(recBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Auth", "acc")
+	req.Header.Set("Idempotency-Key", "rec-acc-2")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusConflict, rec.Code)
+
+	w, err := env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.NoError(t, err)
+	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(750000)))
+}

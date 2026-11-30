@@ -412,6 +412,82 @@ func (r *Repository) UpdateBankReceiptOutcome(ctx context.Context, id uuid.UUID,
 	return toDomainBankReceipt(row), nil
 }
 
+// GetBankReceiptByIDForUpdate locks and returns a bank receipt by ID.
+func (r *Repository) GetBankReceiptByIDForUpdate(ctx context.Context, id uuid.UUID) (domain.BankReceipt, error) {
+	row, err := r.queries(ctx).GetBankReceiptByIDForUpdate(ctx, id)
+	if err != nil {
+		return domain.BankReceipt{}, db.MapPgError(err)
+	}
+	return toDomainBankReceipt(row), nil
+}
+
+// ReconcileBankReceipt marks an unmatched receipt as reconciled.
+func (r *Repository) ReconcileBankReceipt(ctx context.Context, id uuid.UUID, creditedCustomerID *uuid.UUID, reconciledBy uuid.UUID, reconciledAt time.Time, note string) (domain.BankReceipt, error) {
+	row, err := r.queries(ctx).ReconcileBankReceipt(ctx, sqlcgen.ReconcileBankReceiptParams{
+		ID:                 id,
+		CreditedCustomerID: creditedCustomerID,
+		ReconciledBy:       &reconciledBy,
+		ReconciledAt:       &reconciledAt,
+		ReconcileNote:      toPGText(note),
+	})
+	if err != nil {
+		return domain.BankReceipt{}, db.MapPgError(err)
+	}
+	return toDomainBankReceipt(row), nil
+}
+
+// ListBankReceipts returns cursor-paginated bank receipts ordered newest-first.
+func (r *Repository) ListBankReceipts(ctx context.Context, status string, fromAt, toAt *time.Time, cursor string, limit int) ([]domain.BankReceipt, *string, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+
+	var (
+		cursorReceivedAt *time.Time
+		cursorID         *uuid.UUID
+	)
+	if strings.TrimSpace(cursor) != "" {
+		ts, id, err := decodeTimeUUIDCursor(cursor)
+		if err != nil {
+			return nil, nil, apperror.Validation("invalid cursor", apperror.FieldError{
+				Field:   "cursor",
+				Message: "malformed pagination cursor",
+			})
+		}
+		cursorReceivedAt = &ts
+		cursorID = &id
+	}
+
+	rows, err := r.queries(ctx).ListBankReceipts(ctx, sqlcgen.ListBankReceiptsParams{
+		Status:           toPGText(strings.TrimSpace(status)),
+		FromAt:           fromAt,
+		ToAt:             toAt,
+		CursorReceivedAt: cursorReceivedAt,
+		CursorID:         cursorID,
+		PageLimit:        int32(limit + 1),
+	})
+	if err != nil {
+		return nil, nil, db.MapPgError(err)
+	}
+
+	var nextCursor *string
+	if len(rows) > limit {
+		rows = rows[:limit]
+		last := rows[len(rows)-1]
+		encoded := encodeTimeUUIDCursor(last.ReceivedAt, last.ID)
+		nextCursor = &encoded
+	}
+
+	items := make([]domain.BankReceipt, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, toDomainBankReceipt(row))
+	}
+	return items, nextCursor, nil
+}
+
 func toDomainBankReceipt(row sqlcgen.BankReceipt) domain.BankReceipt {
 	return domain.BankReceipt{
 		ID:                     row.ID,

@@ -73,6 +73,9 @@ type Repository interface {
 	InsertBankReceiptIfNotExists(ctx context.Context, receipt domain.BankReceipt) (domain.BankReceipt, bool, error)
 	GetBankReceiptByProviderTxID(ctx context.Context, providerTxID string) (domain.BankReceipt, error)
 	UpdateBankReceiptOutcome(ctx context.Context, id uuid.UUID, status domain.BankReceiptStatus, matchedIntentID, creditedCustomerID *uuid.UUID) (domain.BankReceipt, error)
+	GetBankReceiptByIDForUpdate(ctx context.Context, id uuid.UUID) (domain.BankReceipt, error)
+	ReconcileBankReceipt(ctx context.Context, id uuid.UUID, creditedCustomerID *uuid.UUID, reconciledBy uuid.UUID, reconciledAt time.Time, note string) (domain.BankReceipt, error)
+	ListBankReceipts(ctx context.Context, status string, fromAt, toAt *time.Time, cursor string, limit int) ([]domain.BankReceipt, *string, error)
 }
 
 // SePayConfig holds SePay incoming webhook verification and receiving account settings.

@@ -154,6 +154,37 @@ func (q *Queries) FindActivePaymentIntentsByBookingOrGroupForUpdate(ctx context.
 	return items, nil
 }
 
+const getBankReceiptByIDForUpdate = `-- name: GetBankReceiptByIDForUpdate :one
+SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+FROM bank_receipts
+WHERE id = $1
+FOR UPDATE
+`
+
+func (q *Queries) GetBankReceiptByIDForUpdate(ctx context.Context, id uuid.UUID) (BankReceipt, error) {
+	row := q.db.QueryRow(ctx, getBankReceiptByIDForUpdate, id)
+	var i BankReceipt
+	err := row.Scan(
+		&i.ID,
+		&i.Provider,
+		&i.ProviderTxID,
+		&i.ReceivingAccount,
+		&i.Amount,
+		&i.Currency,
+		&i.ParsedReference,
+		&i.TransferContent,
+		&i.RawPayloadHash,
+		&i.Status,
+		&i.MatchedPaymentIntentID,
+		&i.CreditedCustomerID,
+		&i.ReceivedAt,
+		&i.ReconciledBy,
+		&i.ReconciledAt,
+		&i.ReconcileNote,
+	)
+	return i, err
+}
+
 const getBankReceiptByProviderTxID = `-- name: GetBankReceiptByProviderTxID :one
 SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
 FROM bank_receipts
@@ -710,6 +741,73 @@ func (q *Queries) InsertWalletLedgerEntry(ctx context.Context, arg InsertWalletL
 	return i, err
 }
 
+const listBankReceipts = `-- name: ListBankReceipts :many
+SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+FROM bank_receipts
+WHERE ($1::varchar IS NULL OR status = $1)
+  AND ($2::timestamptz IS NULL OR received_at >= $2)
+  AND ($3::timestamptz IS NULL OR received_at <= $3)
+  AND (
+      $4::timestamptz IS NULL
+      OR (received_at, id) < ($4::timestamptz, $5::uuid)
+  )
+ORDER BY received_at DESC, id DESC
+LIMIT $6
+`
+
+type ListBankReceiptsParams struct {
+	Status           pgtype.Text `json:"status"`
+	FromAt           *time.Time  `json:"from_at"`
+	ToAt             *time.Time  `json:"to_at"`
+	CursorReceivedAt *time.Time  `json:"cursor_received_at"`
+	CursorID         *uuid.UUID  `json:"cursor_id"`
+	PageLimit        int32       `json:"page_limit"`
+}
+
+func (q *Queries) ListBankReceipts(ctx context.Context, arg ListBankReceiptsParams) ([]BankReceipt, error) {
+	rows, err := q.db.Query(ctx, listBankReceipts,
+		arg.Status,
+		arg.FromAt,
+		arg.ToAt,
+		arg.CursorReceivedAt,
+		arg.CursorID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BankReceipt{}
+	for rows.Next() {
+		var i BankReceipt
+		if err := rows.Scan(
+			&i.ID,
+			&i.Provider,
+			&i.ProviderTxID,
+			&i.ReceivingAccount,
+			&i.Amount,
+			&i.Currency,
+			&i.ParsedReference,
+			&i.TransferContent,
+			&i.RawPayloadHash,
+			&i.Status,
+			&i.MatchedPaymentIntentID,
+			&i.CreditedCustomerID,
+			&i.ReceivedAt,
+			&i.ReconciledBy,
+			&i.ReconciledAt,
+			&i.ReconcileNote,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPaymentAllocationsByIntentID = `-- name: ListPaymentAllocationsByIntentID :many
 SELECT id, payment_intent_id, booking_id, wallet_ledger_entry_id, bank_receipt_id, amount, source, settled_at
 FROM payment_allocations
@@ -810,6 +908,55 @@ func (q *Queries) ListWalletLedgerEntries(ctx context.Context, arg ListWalletLed
 		return nil, err
 	}
 	return items, nil
+}
+
+const reconcileBankReceipt = `-- name: ReconcileBankReceipt :one
+UPDATE bank_receipts
+SET status               = 'reconciled',
+    credited_customer_id = $2,
+    reconciled_by        = $3,
+    reconciled_at        = $4,
+    reconcile_note       = $5
+WHERE id = $1
+RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+`
+
+type ReconcileBankReceiptParams struct {
+	ID                 uuid.UUID   `json:"id"`
+	CreditedCustomerID *uuid.UUID  `json:"credited_customer_id"`
+	ReconciledBy       *uuid.UUID  `json:"reconciled_by"`
+	ReconciledAt       *time.Time  `json:"reconciled_at"`
+	ReconcileNote      pgtype.Text `json:"reconcile_note"`
+}
+
+func (q *Queries) ReconcileBankReceipt(ctx context.Context, arg ReconcileBankReceiptParams) (BankReceipt, error) {
+	row := q.db.QueryRow(ctx, reconcileBankReceipt,
+		arg.ID,
+		arg.CreditedCustomerID,
+		arg.ReconciledBy,
+		arg.ReconciledAt,
+		arg.ReconcileNote,
+	)
+	var i BankReceipt
+	err := row.Scan(
+		&i.ID,
+		&i.Provider,
+		&i.ProviderTxID,
+		&i.ReceivingAccount,
+		&i.Amount,
+		&i.Currency,
+		&i.ParsedReference,
+		&i.TransferContent,
+		&i.RawPayloadHash,
+		&i.Status,
+		&i.MatchedPaymentIntentID,
+		&i.CreditedCustomerID,
+		&i.ReceivedAt,
+		&i.ReconciledBy,
+		&i.ReconciledAt,
+		&i.ReconcileNote,
+	)
+	return i, err
 }
 
 const updateBankReceiptOutcome = `-- name: UpdateBankReceiptOutcome :one

@@ -1922,6 +1922,69 @@ paths:
         "401":
           description: Invalid or missing SePay API key
 
+  /api/v1/admin/bank-receipts:
+    get:
+      summary: List bank receipts for staff (`payment.read`, defaults to status=unmatched)
+      operationId: listBankReceipts
+      tags:
+        - Payments
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: from
+          in: query
+          schema:
+            type: string
+        - name: to
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paginated bank receipts
+        "403":
+          description: Forbidden
+
+  /api/v1/admin/bank-receipts/{id}/reconcile:
+    post:
+      summary: Manually reconcile an unmatched bank receipt (`payment.reconcile`, requires Idempotency-Key)
+      operationId: reconcileBankReceipt
+      tags:
+        - Payments
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Receipt reconciled (credit_customer_wallet or mark_resolved)
+        "403":
+          description: Forbidden
+        "409":
+          description: Receipt already matched/reconciled
+
 components:
   securitySchemes:
     BearerAuth:

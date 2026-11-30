@@ -46,6 +46,8 @@ func (h *Handler) RegisterRoutes(api *gin.RouterGroup, authMiddleware gin.Handle
 		authed.POST("/wallet/withdrawals", h.handleWithdrawDemo)
 		authed.POST("/payment-intents", h.handleCreatePaymentIntent)
 		authed.POST("/payment-intents/:id/cancel", h.handleCancelPaymentIntent)
+		authed.GET("/admin/bank-receipts", h.handleListBankReceipts)
+		authed.POST("/admin/bank-receipts/:id/reconcile", h.handleReconcileBankReceipt)
 	}
 }
 
@@ -334,6 +336,99 @@ func (h *Handler) handleSePayWebhook(c *gin.Context) {
 	}
 
 	res, err := h.service.HandleSePayWebhook(c.Request.Context(), authHeader, rawBody, payload)
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, res)
+}
+
+func (h *Handler) handleListBankReceipts(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	fromAt, err := parseOptionalTimeQuery(c, "from")
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	toAt, err := parseOptionalTimeQuery(c, "to")
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	limit, cursor, err := platformhttp.ParseCursorParams(c, 20, 100)
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	resp, err := h.service.ListBankReceipts(c.Request.Context(), actor, walletapp.ListBankReceiptsFilter{
+		Status: strings.TrimSpace(c.Query("status")),
+		FromAt: fromAt,
+		ToAt:   toAt,
+		Cursor: cursor,
+		Limit:  limit,
+	})
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, resp)
+}
+
+type reconcileBankReceiptRequest struct {
+	Action     string `json:"action"`
+	CustomerID string `json:"customerId"`
+	Note       string `json:"note"`
+}
+
+func (h *Handler) handleReconcileBankReceipt(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	receiptID, err := uuid.Parse(strings.TrimSpace(c.Param("id")))
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid receipt id", apperror.FieldError{
+			Field:   "id",
+			Message: "must be a valid UUID",
+		}))
+		return
+	}
+
+	var req reconcileBankReceiptRequest
+	if err := platformhttp.DecodeJSON(c, &req); err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	var customerID *uuid.UUID
+	if raw := strings.TrimSpace(req.CustomerID); raw != "" {
+		parsed, err := uuid.Parse(raw)
+		if err != nil {
+			platformhttp.WriteError(c, apperror.Validation("invalid customerId", apperror.FieldError{
+				Field:   "customerId",
+				Message: "must be a valid UUID",
+			}))
+			return
+		}
+		customerID = &parsed
+	}
+
+	res, err := h.service.ReconcileBankReceipt(c.Request.Context(), actor, walletapp.ReconcileBankReceiptParams{
+		ReceiptID:      receiptID,
+		Action:         req.Action,
+		CustomerID:     customerID,
+		Note:           req.Note,
+		IdempotencyKey: platformhttp.IdempotencyKey(c),
+	})
 	if err != nil {
 		platformhttp.WriteError(c, err)
 		return

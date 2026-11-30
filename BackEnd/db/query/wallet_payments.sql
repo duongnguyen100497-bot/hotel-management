@@ -215,3 +215,32 @@ SET status                    = $2,
     credited_customer_id      = $4
 WHERE id = $1
 RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note;
+
+-- name: GetBankReceiptByIDForUpdate :one
+SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+FROM bank_receipts
+WHERE id = $1
+FOR UPDATE;
+
+-- name: ReconcileBankReceipt :one
+UPDATE bank_receipts
+SET status               = 'reconciled',
+    credited_customer_id = $2,
+    reconciled_by        = $3,
+    reconciled_at        = $4,
+    reconcile_note       = $5
+WHERE id = $1
+RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note;
+
+-- name: ListBankReceipts :many
+SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+FROM bank_receipts
+WHERE (sqlc.narg(status)::varchar IS NULL OR status = sqlc.narg(status))
+  AND (sqlc.narg(from_at)::timestamptz IS NULL OR received_at >= sqlc.narg(from_at))
+  AND (sqlc.narg(to_at)::timestamptz IS NULL OR received_at <= sqlc.narg(to_at))
+  AND (
+      sqlc.narg(cursor_received_at)::timestamptz IS NULL
+      OR (received_at, id) < (sqlc.narg(cursor_received_at)::timestamptz, sqlc.narg(cursor_id)::uuid)
+  )
+ORDER BY received_at DESC, id DESC
+LIMIT sqlc.arg(page_limit);
