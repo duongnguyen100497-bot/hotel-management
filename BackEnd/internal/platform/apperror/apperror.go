@@ -12,8 +12,10 @@ const (
 	CodeForbidden          = "forbidden"
 	CodeNotFound           = "not_found"
 	CodeMethodNotAllowed   = "method_not_allowed"
-	CodeConflict           = "conflict"
-	CodeVersionConflict    = "version_conflict"
+	CodeConflict                  = "conflict"
+	CodeVersionConflict           = "version_conflict"
+	CodeInsufficientWalletBalance = "insufficient_wallet_balance"
+	CodeRefundExceedsSettled      = "refund_exceeds_settled"
 	CodePayloadTooLarge    = "payload_too_large"
 	CodeRateLimited        = "rate_limited"
 	CodeServiceUnavailable = "service_unavailable"
@@ -108,6 +110,20 @@ func Conflict(message string) *Error {
 		message = "resource conflict"
 	}
 	return &Error{Code: CodeConflict, Message: message}
+}
+
+func InsufficientWalletBalance(message string) *Error {
+	if message == "" {
+		message = "insufficient wallet balance"
+	}
+	return &Error{Code: CodeInsufficientWalletBalance, Message: message}
+}
+
+func RefundExceedsSettled(message string) *Error {
+	if message == "" {
+		message = "refund amount exceeds refundable settled amount"
+	}
+	return &Error{Code: CodeRefundExceedsSettled, Message: message}
 }
 
 func VersionConflict(message string) *Error {

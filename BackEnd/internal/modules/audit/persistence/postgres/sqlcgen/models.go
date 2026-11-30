@@ -9,7 +9,17 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/shopspring/decimal"
 )
+
+type ActivationToken struct {
+	ID        uuid.UUID  `json:"id"`
+	UserID    uuid.UUID  `json:"user_id"`
+	TokenHash []byte     `json:"token_hash"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	UsedAt    *time.Time `json:"used_at"`
+	CreatedAt time.Time  `json:"created_at"`
+}
 
 type AuditEvent struct {
 	ID            uuid.UUID   `json:"id"`
@@ -26,6 +36,225 @@ type AuditEvent struct {
 	AfterData     []byte      `json:"after_data"`
 }
 
+type AuthSession struct {
+	ID               uuid.UUID  `json:"id"`
+	UserID           uuid.UUID  `json:"user_id"`
+	RefreshTokenHash []byte     `json:"refresh_token_hash"`
+	FamilyID         uuid.UUID  `json:"family_id"`
+	IssuedAt         time.Time  `json:"issued_at"`
+	ExpiresAt        time.Time  `json:"expires_at"`
+	RevokedAt        *time.Time `json:"revoked_at"`
+	ReplacedBy       *uuid.UUID `json:"replaced_by"`
+	IpHash           []byte     `json:"ip_hash"`
+	UserAgentHash    []byte     `json:"user_agent_hash"`
+}
+
+type BankReceipt struct {
+	ID                     uuid.UUID       `json:"id"`
+	Provider               string          `json:"provider"`
+	ProviderTxID           string          `json:"provider_tx_id"`
+	ReceivingAccount       string          `json:"receiving_account"`
+	Amount                 decimal.Decimal `json:"amount"`
+	Currency               string          `json:"currency"`
+	ParsedReference        pgtype.Text     `json:"parsed_reference"`
+	TransferContent        pgtype.Text     `json:"transfer_content"`
+	RawPayloadHash         []byte          `json:"raw_payload_hash"`
+	Status                 string          `json:"status"`
+	MatchedPaymentIntentID *uuid.UUID      `json:"matched_payment_intent_id"`
+	CreditedCustomerID     *uuid.UUID      `json:"credited_customer_id"`
+	ReceivedAt             time.Time       `json:"received_at"`
+	ReconciledBy           *uuid.UUID      `json:"reconciled_by"`
+	ReconciledAt           *time.Time      `json:"reconciled_at"`
+	ReconcileNote          pgtype.Text     `json:"reconcile_note"`
+}
+
+type Booking struct {
+	ID                  uuid.UUID                 `json:"id"`
+	ReferenceCode       string                    `json:"reference_code"`
+	BookingGroupID      *uuid.UUID                `json:"booking_group_id"`
+	CustomerID          uuid.UUID                 `json:"customer_id"`
+	RoomID              uuid.UUID                 `json:"room_id"`
+	RoomTypeID          uuid.UUID                 `json:"room_type_id"`
+	Stay                pgtype.Range[pgtype.Date] `json:"stay"`
+	Adults              int16                     `json:"adults"`
+	Children            int16                     `json:"children"`
+	Status              string                    `json:"status"`
+	NightlyRateSnapshot decimal.Decimal           `json:"nightly_rate_snapshot"`
+	VatRateID           uuid.UUID                 `json:"vat_rate_id"`
+	VatRateSnapshot     decimal.Decimal           `json:"vat_rate_snapshot"`
+	SubtotalAmount      decimal.Decimal           `json:"subtotal_amount"`
+	VatAmount           decimal.Decimal           `json:"vat_amount"`
+	TotalAmount         decimal.Decimal           `json:"total_amount"`
+	Currency            string                    `json:"currency"`
+	SpecialRequest      pgtype.Text               `json:"special_request"`
+	ExpiresAt           *time.Time                `json:"expires_at"`
+	CancelledAt         *time.Time                `json:"cancelled_at"`
+	CancelReason        pgtype.Text               `json:"cancel_reason"`
+	IdempotencyKey      pgtype.Text               `json:"idempotency_key"`
+	CreatedAt           time.Time                 `json:"created_at"`
+	UpdatedAt           time.Time                 `json:"updated_at"`
+	Version             int32                     `json:"version"`
+}
+
+type BookingGroup struct {
+	ID             uuid.UUID   `json:"id"`
+	ReferenceCode  string      `json:"reference_code"`
+	CustomerID     uuid.UUID   `json:"customer_id"`
+	Status         string      `json:"status"`
+	ExpiresAt      *time.Time  `json:"expires_at"`
+	IdempotencyKey pgtype.Text `json:"idempotency_key"`
+	CreatedAt      time.Time   `json:"created_at"`
+	UpdatedAt      time.Time   `json:"updated_at"`
+	Version        int32       `json:"version"`
+}
+
+type BookingGuestSnapshot struct {
+	BookingID       uuid.UUID   `json:"booking_id"`
+	FullName        string      `json:"full_name"`
+	Phone           string      `json:"phone"`
+	Email           pgtype.Text `json:"email"`
+	NationalityCode pgtype.Text `json:"nationality_code"`
+	SpecialRequest  pgtype.Text `json:"special_request"`
+	CreatedAt       time.Time   `json:"created_at"`
+}
+
+type BookingStatusHistory struct {
+	ID            uuid.UUID   `json:"id"`
+	BookingID     uuid.UUID   `json:"booking_id"`
+	FromStatus    pgtype.Text `json:"from_status"`
+	ToStatus      string      `json:"to_status"`
+	ActorUserID   *uuid.UUID  `json:"actor_user_id"`
+	Reason        pgtype.Text `json:"reason"`
+	CorrelationID *uuid.UUID  `json:"correlation_id"`
+	OccurredAt    time.Time   `json:"occurred_at"`
+}
+
+type Customer struct {
+	ID              uuid.UUID   `json:"id"`
+	UserID          *uuid.UUID  `json:"user_id"`
+	FullName        string      `json:"full_name"`
+	Phone           string      `json:"phone"`
+	Email           pgtype.Text `json:"email"`
+	NationalityCode pgtype.Text `json:"nationality_code"`
+	GovernmentID    pgtype.Text `json:"government_id"`
+	Address         pgtype.Text `json:"address"`
+	Source          string      `json:"source"`
+	ArchivedAt      *time.Time  `json:"archived_at"`
+	CreatedAt       time.Time   `json:"created_at"`
+	UpdatedAt       time.Time   `json:"updated_at"`
+	Version         int32       `json:"version"`
+}
+
+type DailyOccupancySnapshot struct {
+	ID               uuid.UUID       `json:"id"`
+	BusinessDate     pgtype.Date     `json:"business_date"`
+	CapturedAt       time.Time       `json:"captured_at"`
+	TotalRooms       int32           `json:"total_rooms"`
+	MaintenanceRooms int32           `json:"maintenance_rooms"`
+	AvailableRooms   int32           `json:"available_rooms"`
+	OccupiedRooms    int32           `json:"occupied_rooms"`
+	OccupancyRate    decimal.Decimal `json:"occupancy_rate"`
+	IsBackfilled     bool            `json:"is_backfilled"`
+	CreatedAt        time.Time       `json:"created_at"`
+}
+
+type Employee struct {
+	ID               uuid.UUID  `json:"id"`
+	UserID           uuid.UUID  `json:"user_id"`
+	EmployeeCode     string     `json:"employee_code"`
+	FullName         string     `json:"full_name"`
+	Phone            string     `json:"phone"`
+	Email            string     `json:"email"`
+	PositionTitle    string     `json:"position_title"`
+	EmploymentStatus string     `json:"employment_status"`
+	ArchivedAt       *time.Time `json:"archived_at"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+	Version          int32      `json:"version"`
+}
+
+type HotelSetting struct {
+	ID                       bool        `json:"id"`
+	Name                     string      `json:"name"`
+	Address                  string      `json:"address"`
+	Phone                    string      `json:"phone"`
+	Email                    string      `json:"email"`
+	Timezone                 string      `json:"timezone"`
+	Currency                 string      `json:"currency"`
+	CheckInTime              pgtype.Time `json:"check_in_time"`
+	CheckOutTime             pgtype.Time `json:"check_out_time"`
+	IndividualHoldTtlMinutes int32       `json:"individual_hold_ttl_minutes"`
+	GroupHoldTtlMinutes      int32       `json:"group_hold_ttl_minutes"`
+	FreeCancelHours          int32       `json:"free_cancel_hours"`
+	LogoMediaID              *uuid.UUID  `json:"logo_media_id"`
+	UpdatedAt                time.Time   `json:"updated_at"`
+	Version                  int32       `json:"version"`
+}
+
+type Invoice struct {
+	ID                 uuid.UUID       `json:"id"`
+	ReferenceCode      string          `json:"reference_code"`
+	BookingID          uuid.UUID       `json:"booking_id"`
+	StayID             uuid.UUID       `json:"stay_id"`
+	CustomerID         uuid.UUID       `json:"customer_id"`
+	Currency           string          `json:"currency"`
+	SubtotalAmount     decimal.Decimal `json:"subtotal_amount"`
+	VatAmount          decimal.Decimal `json:"vat_amount"`
+	TotalAmount        decimal.Decimal `json:"total_amount"`
+	AlreadyPaidAmount  decimal.Decimal `json:"already_paid_amount"`
+	RemainingDueAmount decimal.Decimal `json:"remaining_due_amount"`
+	Status             string          `json:"status"`
+	IssuedAt           time.Time       `json:"issued_at"`
+	PaidAt             *time.Time      `json:"paid_at"`
+	CreatedAt          time.Time       `json:"created_at"`
+	UpdatedAt          time.Time       `json:"updated_at"`
+	Version            int32           `json:"version"`
+}
+
+type InvoiceLine struct {
+	ID                   uuid.UUID       `json:"id"`
+	InvoiceID            uuid.UUID       `json:"invoice_id"`
+	LineNo               int16           `json:"line_no"`
+	LineType             string          `json:"line_type"`
+	Description          string          `json:"description"`
+	Quantity             decimal.Decimal `json:"quantity"`
+	UnitPrice            decimal.Decimal `json:"unit_price"`
+	VatRate              decimal.Decimal `json:"vat_rate"`
+	SubtotalAmount       decimal.Decimal `json:"subtotal_amount"`
+	VatAmount            decimal.Decimal `json:"vat_amount"`
+	LineTotal            decimal.Decimal `json:"line_total"`
+	ServiceConsumptionID *uuid.UUID      `json:"service_consumption_id"`
+}
+
+type InvoicePayment struct {
+	ID                  uuid.UUID       `json:"id"`
+	ReferenceCode       string          `json:"reference_code"`
+	InvoiceID           uuid.UUID       `json:"invoice_id"`
+	BookingID           uuid.UUID       `json:"booking_id"`
+	Method              string          `json:"method"`
+	Amount              decimal.Decimal `json:"amount"`
+	Currency            string          `json:"currency"`
+	WalletLedgerEntryID *uuid.UUID      `json:"wallet_ledger_entry_id"`
+	IdempotencyKey      string          `json:"idempotency_key"`
+	Note                string          `json:"note"`
+	RecordedBy          uuid.UUID       `json:"recorded_by"`
+	RecordedAt          time.Time       `json:"recorded_at"`
+}
+
+type MediaAsset struct {
+	ID         uuid.UUID   `json:"id"`
+	ObjectKey  string      `json:"object_key"`
+	Sha256     []byte      `json:"sha256"`
+	MimeType   pgtype.Text `json:"mime_type"`
+	ByteSize   pgtype.Int8 `json:"byte_size"`
+	Width      pgtype.Int4 `json:"width"`
+	Height     pgtype.Int4 `json:"height"`
+	Status     string      `json:"status"`
+	UploadedBy *uuid.UUID  `json:"uploaded_by"`
+	CreatedAt  time.Time   `json:"created_at"`
+	UpdatedAt  time.Time   `json:"updated_at"`
+}
+
 type OutboxEvent struct {
 	ID            uuid.UUID   `json:"id"`
 	AggregateType string      `json:"aggregate_type"`
@@ -38,4 +267,277 @@ type OutboxEvent struct {
 	Attempts      int32       `json:"attempts"`
 	MaxAttempts   int32       `json:"max_attempts"`
 	LastError     pgtype.Text `json:"last_error"`
+}
+
+type PasswordResetToken struct {
+	ID        uuid.UUID  `json:"id"`
+	UserID    uuid.UUID  `json:"user_id"`
+	TokenHash []byte     `json:"token_hash"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	UsedAt    *time.Time `json:"used_at"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
+type PaymentAllocation struct {
+	ID                  uuid.UUID       `json:"id"`
+	PaymentIntentID     uuid.UUID       `json:"payment_intent_id"`
+	BookingID           uuid.UUID       `json:"booking_id"`
+	WalletLedgerEntryID *uuid.UUID      `json:"wallet_ledger_entry_id"`
+	BankReceiptID       *uuid.UUID      `json:"bank_receipt_id"`
+	Amount              decimal.Decimal `json:"amount"`
+	Source              string          `json:"source"`
+	SettledAt           time.Time       `json:"settled_at"`
+}
+
+type PaymentIntent struct {
+	ID             uuid.UUID       `json:"id"`
+	CustomerID     uuid.UUID       `json:"customer_id"`
+	BookingID      *uuid.UUID      `json:"booking_id"`
+	BookingGroupID *uuid.UUID      `json:"booking_group_id"`
+	TotalAmount    decimal.Decimal `json:"total_amount"`
+	WalletAmount   decimal.Decimal `json:"wallet_amount"`
+	BankAmount     decimal.Decimal `json:"bank_amount"`
+	Currency       string          `json:"currency"`
+	BankReference  pgtype.Text     `json:"bank_reference"`
+	Status         string          `json:"status"`
+	ExpiresAt      time.Time       `json:"expires_at"`
+	IdempotencyKey string          `json:"idempotency_key"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
+	Version        int32           `json:"version"`
+}
+
+type Permission struct {
+	ID          uuid.UUID   `json:"id"`
+	Code        string      `json:"code"`
+	Name        string      `json:"name"`
+	Description pgtype.Text `json:"description"`
+	IsSystem    bool        `json:"is_system"`
+	ArchivedAt  *time.Time  `json:"archived_at"`
+}
+
+type Refund struct {
+	ID                  uuid.UUID       `json:"id"`
+	BookingID           uuid.UUID       `json:"booking_id"`
+	CustomerID          uuid.UUID       `json:"customer_id"`
+	WalletLedgerEntryID uuid.UUID       `json:"wallet_ledger_entry_id"`
+	Amount              decimal.Decimal `json:"amount"`
+	Reason              string          `json:"reason"`
+	TriggerType         string          `json:"trigger_type"`
+	IdempotencyKey      string          `json:"idempotency_key"`
+	CreatedBy           *uuid.UUID      `json:"created_by"`
+	CreatedAt           time.Time       `json:"created_at"`
+}
+
+type ReservationHold struct {
+	ID             uuid.UUID                 `json:"id"`
+	CustomerID     uuid.UUID                 `json:"customer_id"`
+	BookingGroupID *uuid.UUID                `json:"booking_group_id"`
+	RoomID         uuid.UUID                 `json:"room_id"`
+	RoomTypeID     uuid.UUID                 `json:"room_type_id"`
+	Stay           pgtype.Range[pgtype.Date] `json:"stay"`
+	HoldMode       string                    `json:"hold_mode"`
+	HoldToken      string                    `json:"hold_token"`
+	RedisKey       string                    `json:"redis_key"`
+	TtlSeconds     int32                     `json:"ttl_seconds"`
+	Status         string                    `json:"status"`
+	ExpiresAt      time.Time                 `json:"expires_at"`
+	ReleasedReason pgtype.Text               `json:"released_reason"`
+	CreatedAt      time.Time                 `json:"created_at"`
+	UpdatedAt      time.Time                 `json:"updated_at"`
+}
+
+type Role struct {
+	ID          uuid.UUID   `json:"id"`
+	Code        string      `json:"code"`
+	Name        string      `json:"name"`
+	Description pgtype.Text `json:"description"`
+	IsSystem    bool        `json:"is_system"`
+	IsRoot      bool        `json:"is_root"`
+	ArchivedAt  *time.Time  `json:"archived_at"`
+	CreatedAt   time.Time   `json:"created_at"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+	Version     int32       `json:"version"`
+}
+
+type RolePermission struct {
+	RoleID       uuid.UUID  `json:"role_id"`
+	PermissionID uuid.UUID  `json:"permission_id"`
+	GrantedBy    *uuid.UUID `json:"granted_by"`
+	GrantedAt    time.Time  `json:"granted_at"`
+}
+
+type Room struct {
+	ID                uuid.UUID   `json:"id"`
+	Code              string      `json:"code"`
+	Name              string      `json:"name"`
+	RoomTypeID        uuid.UUID   `json:"room_type_id"`
+	Floor             int16       `json:"floor"`
+	Capacity          int16       `json:"capacity"`
+	OperationalStatus string      `json:"operational_status"`
+	Description       pgtype.Text `json:"description"`
+	ArchivedAt        *time.Time  `json:"archived_at"`
+	CreatedAt         time.Time   `json:"created_at"`
+	UpdatedAt         time.Time   `json:"updated_at"`
+	Version           int32       `json:"version"`
+}
+
+type RoomMedium struct {
+	ID           uuid.UUID  `json:"id"`
+	RoomID       *uuid.UUID `json:"room_id"`
+	RoomTypeID   *uuid.UUID `json:"room_type_id"`
+	MediaAssetID uuid.UUID  `json:"media_asset_id"`
+	SortOrder    int16      `json:"sort_order"`
+	IsCover      bool       `json:"is_cover"`
+	CreatedAt    time.Time  `json:"created_at"`
+}
+
+type RoomStateHistory struct {
+	ID          uuid.UUID   `json:"id"`
+	RoomID      uuid.UUID   `json:"room_id"`
+	FromStatus  string      `json:"from_status"`
+	ToStatus    string      `json:"to_status"`
+	Reason      pgtype.Text `json:"reason"`
+	ActorUserID *uuid.UUID  `json:"actor_user_id"`
+	OccurredAt  time.Time   `json:"occurred_at"`
+}
+
+type RoomType struct {
+	ID              uuid.UUID           `json:"id"`
+	Code            string              `json:"code"`
+	Name            string              `json:"name"`
+	Description     pgtype.Text         `json:"description"`
+	BaseNightlyRate decimal.Decimal     `json:"base_nightly_rate"`
+	Currency        string              `json:"currency"`
+	Capacity        int16               `json:"capacity"`
+	AreaSqm         decimal.NullDecimal `json:"area_sqm"`
+	BedType         pgtype.Text         `json:"bed_type"`
+	Amenities       []byte              `json:"amenities"`
+	IsBookable      bool                `json:"is_bookable"`
+	ArchivedAt      *time.Time          `json:"archived_at"`
+	CreatedAt       time.Time           `json:"created_at"`
+	UpdatedAt       time.Time           `json:"updated_at"`
+	Version         int32               `json:"version"`
+}
+
+type ServiceCatalog struct {
+	ID          uuid.UUID       `json:"id"`
+	Code        string          `json:"code"`
+	Name        string          `json:"name"`
+	Category    string          `json:"category"`
+	UnitPrice   decimal.Decimal `json:"unit_price"`
+	Currency    string          `json:"currency"`
+	Description pgtype.Text     `json:"description"`
+	IsActive    bool            `json:"is_active"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
+	Version     int32           `json:"version"`
+}
+
+type Stay struct {
+	ID           uuid.UUID  `json:"id"`
+	BookingID    uuid.UUID  `json:"booking_id"`
+	RoomID       uuid.UUID  `json:"room_id"`
+	CheckedInAt  time.Time  `json:"checked_in_at"`
+	CheckedOutAt *time.Time `json:"checked_out_at"`
+	CheckedInBy  uuid.UUID  `json:"checked_in_by"`
+	CheckedOutBy *uuid.UUID `json:"checked_out_by"`
+	Note         string     `json:"note"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	Version      int32      `json:"version"`
+}
+
+type StayServiceConsumption struct {
+	ID                  uuid.UUID       `json:"id"`
+	StayID              uuid.UUID       `json:"stay_id"`
+	ServiceID           *uuid.UUID      `json:"service_id"`
+	ServiceNameSnapshot string          `json:"service_name_snapshot"`
+	UnitPriceSnapshot   decimal.Decimal `json:"unit_price_snapshot"`
+	VatRateID           uuid.UUID       `json:"vat_rate_id"`
+	VatRateSnapshot     decimal.Decimal `json:"vat_rate_snapshot"`
+	Quantity            decimal.Decimal `json:"quantity"`
+	SubtotalAmount      decimal.Decimal `json:"subtotal_amount"`
+	VatAmount           decimal.Decimal `json:"vat_amount"`
+	TotalAmount         decimal.Decimal `json:"total_amount"`
+	ConsumedAt          time.Time       `json:"consumed_at"`
+	AddedBy             uuid.UUID       `json:"added_by"`
+	CreatedAt           time.Time       `json:"created_at"`
+}
+
+type User struct {
+	ID                   uuid.UUID   `json:"id"`
+	Kind                 string      `json:"kind"`
+	Email                string      `json:"email"`
+	Username             pgtype.Text `json:"username"`
+	DisplayName          string      `json:"display_name"`
+	Status               string      `json:"status"`
+	AuthorizationVersion int32       `json:"authorization_version"`
+	LastLoginAt          *time.Time  `json:"last_login_at"`
+	CreatedAt            time.Time   `json:"created_at"`
+	UpdatedAt            time.Time   `json:"updated_at"`
+	Version              int32       `json:"version"`
+}
+
+type UserCredential struct {
+	UserID            uuid.UUID  `json:"user_id"`
+	PasswordHash      string     `json:"password_hash"`
+	PasswordChangedAt time.Time  `json:"password_changed_at"`
+	FailedLoginCount  int32      `json:"failed_login_count"`
+	LockedUntil       *time.Time `json:"locked_until"`
+}
+
+type UserRole struct {
+	UserID    uuid.UUID  `json:"user_id"`
+	RoleID    uuid.UUID  `json:"role_id"`
+	GrantedBy *uuid.UUID `json:"granted_by"`
+	GrantedAt time.Time  `json:"granted_at"`
+}
+
+type VatRate struct {
+	ID        uuid.UUID       `json:"id"`
+	Code      string          `json:"code"`
+	Name      string          `json:"name"`
+	Rate      decimal.Decimal `json:"rate"`
+	IsActive  bool            `json:"is_active"`
+	CreatedAt time.Time       `json:"created_at"`
+	UpdatedAt time.Time       `json:"updated_at"`
+	Version   int32           `json:"version"`
+}
+
+type Wallet struct {
+	ID               uuid.UUID       `json:"id"`
+	CustomerID       uuid.UUID       `json:"customer_id"`
+	AvailableBalance decimal.Decimal `json:"available_balance"`
+	HeldBalance      decimal.Decimal `json:"held_balance"`
+	Currency         string          `json:"currency"`
+	CreatedAt        time.Time       `json:"created_at"`
+	UpdatedAt        time.Time       `json:"updated_at"`
+	Version          int32           `json:"version"`
+}
+
+type WalletHold struct {
+	ID              uuid.UUID       `json:"id"`
+	WalletID        uuid.UUID       `json:"wallet_id"`
+	PaymentIntentID uuid.UUID       `json:"payment_intent_id"`
+	Amount          decimal.Decimal `json:"amount"`
+	Status          string          `json:"status"`
+	ExpiresAt       time.Time       `json:"expires_at"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+}
+
+type WalletLedgerEntry struct {
+	ID             uuid.UUID       `json:"id"`
+	WalletID       uuid.UUID       `json:"wallet_id"`
+	EntryType      string          `json:"entry_type"`
+	Amount         decimal.Decimal `json:"amount"`
+	AvailableAfter decimal.Decimal `json:"available_after"`
+	HeldAfter      decimal.Decimal `json:"held_after"`
+	ReferenceType  pgtype.Text     `json:"reference_type"`
+	ReferenceID    *uuid.UUID      `json:"reference_id"`
+	IdempotencyKey string          `json:"idempotency_key"`
+	Note           pgtype.Text     `json:"note"`
+	CreatedBy      *uuid.UUID      `json:"created_by"`
+	CreatedAt      time.Time       `json:"created_at"`
 }
