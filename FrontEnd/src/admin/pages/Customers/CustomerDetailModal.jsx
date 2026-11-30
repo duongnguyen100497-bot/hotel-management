@@ -6,6 +6,7 @@ import Avatar from '../../components/common/Avatar.jsx';
 import { BookingStatusBadge } from '../../components/common/StatusBadge.jsx';
 import bookingService from '../../../shared/services/bookingService.js';
 import { formatCurrency, formatDate } from '../../../shared/utils/formatters.js';
+import { nationalityLabel } from '../../../shared/utils/constants.js';
 
 // Hồ sơ khách hàng + lịch sử lưu trú / đặt phòng.
 export default function CustomerDetailModal({ customer, onClose, onEdit, onDelete }) {
@@ -51,10 +52,10 @@ export default function CustomerDetailModal({ customer, onClose, onEdit, onDelet
       </div>
       <dl className="space-y-3">
         <InfoRow label="Số điện thoại">{customer.phone}</InfoRow>
-        <InfoRow label="Email">{customer.email}</InfoRow>
-        <InfoRow label="CCCD / Hộ chiếu">{customer.idNumber}</InfoRow>
-        <InfoRow label="Quốc tịch">{customer.nationality}</InfoRow>
-        <InfoRow label="Địa chỉ">{customer.address}</InfoRow>
+        <InfoRow label="Email">{customer.email || '—'}</InfoRow>
+        <InfoRow label="CCCD / Hộ chiếu">{customer.governmentId || customer.idNumber || '—'}</InfoRow>
+        <InfoRow label="Quốc tịch">{nationalityLabel(customer.nationalityCode || customer.nationality)}</InfoRow>
+        <InfoRow label="Địa chỉ">{customer.address || '—'}</InfoRow>
       </dl>
 
       <h3 className="mb-2 mt-6 text-sm font-semibold text-navy-900">Lịch sử lưu trú</h3>

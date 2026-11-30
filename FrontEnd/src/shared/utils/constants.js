@@ -58,19 +58,27 @@ export const BOOKING_STATUS_LIST = Object.keys(BOOKING_STATUS);
 export const ACTIVE_BOOKING_STATUSES = ['Pending', 'Confirmed', 'Checked-in'];
 
 /* ---------------- Khách hàng ---------------- */
-export const NATIONALITIES = [
-  'Việt Nam',
-  'Hoa Kỳ',
-  'Nhật Bản',
-  'Hàn Quốc',
-  'Trung Quốc',
-  'Anh',
-  'Pháp',
-  'Đức',
-  'Úc',
-  'Thái Lan',
-  'Khác',
+export const NATIONALITY_OPTIONS = [
+  { value: 'VN', label: 'Việt Nam' },
+  { value: 'US', label: 'Hoa Kỳ' },
+  { value: 'JP', label: 'Nhật Bản' },
+  { value: 'KR', label: 'Hàn Quốc' },
+  { value: 'CN', label: 'Trung Quốc' },
+  { value: 'GB', label: 'Anh' },
+  { value: 'FR', label: 'Pháp' },
+  { value: 'DE', label: 'Đức' },
+  { value: 'AU', label: 'Úc' },
+  { value: 'TH', label: 'Thái Lan' },
+  { value: 'OTHER', label: 'Khác' },
 ];
+
+export const NATIONALITIES = NATIONALITY_OPTIONS.map((n) => n.label);
+
+export const nationalityLabel = (code) => {
+  if (!code) return '—';
+  const found = NATIONALITY_OPTIONS.find((n) => n.value === code || n.label === code);
+  return found ? found.label : code;
+};
 
 /* ---------------- Dịch vụ ---------------- */
 export const SERVICE_TYPES = ['Giặt ủi', 'Nhà hàng', 'Spa', 'Minibar', 'Đưa đón sân bay', 'Khác'];
@@ -85,11 +93,12 @@ export const PAYMENT_STATUS = {
 export const PAYMENT_STATUS_LIST = Object.keys(PAYMENT_STATUS);
 
 /* ---------------- Nhân viên ---------------- */
-export const POSITIONS = ['Quản lý', 'Lễ tân', 'Buồng phòng', 'Kế toán', 'Bảo vệ', 'Bếp'];
+export const POSITIONS = ['Quản lý khách sạn', 'Nhân viên lễ tân', 'Buồng phòng', 'Nhân viên kế toán', 'Bảo vệ', 'Bếp'];
 
 export const EMPLOYEE_STATUS = {
-  'Đang làm việc': { badge: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' },
-  'Nghỉ phép': { badge: 'bg-amber-50 text-amber-700 ring-amber-600/20' },
-  'Đã nghỉ việc': { badge: 'bg-slate-100 text-slate-600 ring-slate-500/20' },
+  active: { label: 'Đang làm việc', badge: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' },
+  pending_activation: { label: 'Chờ kích hoạt', badge: 'bg-amber-50 text-amber-700 ring-amber-600/20' },
+  deactivated: { label: 'Ngừng hoạt động', badge: 'bg-slate-100 text-slate-600 ring-slate-500/20' },
+  inactive: { label: 'Ngừng hoạt động', badge: 'bg-slate-100 text-slate-600 ring-slate-500/20' },
 };
-export const EMPLOYEE_STATUS_LIST = Object.keys(EMPLOYEE_STATUS);
+export const EMPLOYEE_STATUS_LIST = ['active', 'pending_activation', 'deactivated'];
