@@ -70,6 +70,9 @@ type Repository interface {
 	CountOccupiedStaysAt(ctx context.Context, snapshotAt time.Time) (int, error)
 	InsertStayServiceConsumption(ctx context.Context, c domain.ServiceConsumption) (domain.ServiceConsumption, error)
 	ListStayServiceConsumptionsByStayID(ctx context.Context, stayID uuid.UUID) ([]domain.ServiceConsumption, error)
+	InsertInvoice(ctx context.Context, inv domain.Invoice) (domain.Invoice, error)
+	InsertInvoiceLine(ctx context.Context, line domain.InvoiceLine) (domain.InvoiceLine, error)
+	ListInvoiceLinesByInvoiceID(ctx context.Context, invoiceID uuid.UUID) ([]domain.InvoiceLine, error)
 }
 
 // CheckInParams defines inputs for POST /api/v1/bookings/{id}/check-in.

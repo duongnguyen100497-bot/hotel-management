@@ -554,3 +554,224 @@ func TestStayServiceConsumptions(t *testing.T) {
 		t.Fatalf("expected 409 adding service to checked-out stay, got: %v", err)
 	}
 }
+
+type failingCleaningRoomState struct {
+	propertyapp.RoomStateService
+}
+
+func (f failingCleaningRoomState) MarkCleaning(_ context.Context, _ uuid.UUID, _ *uuid.UUID, _ string) (propertyapp.Room, error) {
+	return propertyapp.Room{}, apperror.Conflict("simulated room cleaning failure")
+}
+
+func TestAtomicCheckOutWorkflow(t *testing.T) {
+	ctx := context.Background()
+	h := setupStayOpsHarness(t)
+
+	// Top up Customer A wallet for online payments.
+	if _, err := h.walletSvc.ManualDeposit(ctx, h.admin, walletapp.ManualDepositParams{
+		CustomerID:     h.customerAID,
+		Amount:         decimal.NewFromInt(10_000_000),
+		Note:           "Initial balance",
+		IdempotencyKey: "dep-co-1",
+	}); err != nil {
+		t.Fatalf("deposit: %v", err)
+	}
+
+	// Scenario 1: Online 100%-paid booking with NO extra services -> invoice status = paid, remaining_due = 0, room = cleaning.
+	bk1, _, err := h.bookingSvc.CreateBooking(ctx, h.admin, bookingapp.CreateBookingParams{
+		CustomerID:     &h.customerAID,
+		RoomID:         &h.room1ID,
+		CheckIn:        "2026-12-01",
+		CheckOut:       "2026-12-02",
+		Adults:         2,
+		Children:       0,
+		IdempotencyKey: "co-bk-1",
+		RepresentativeGuest: bookingapp.GuestSnapshot{
+			FullName: "Nguyen Van A",
+			Phone:    "0901111111",
+		},
+	})
+	if err != nil {
+		t.Fatalf("create bk1: %v", err)
+	}
+	if _, err := h.walletSvc.CreatePaymentIntent(ctx, h.customerA, walletapp.CreatePaymentIntentParams{
+		BookingID:      &bk1.ID,
+		WalletAmount:   bk1.TotalAmount,
+		IdempotencyKey: "pay-co-bk-1",
+	}); err != nil {
+		t.Fatalf("pay bk1: %v", err)
+	}
+	if _, err := h.stayopsSvc.CheckIn(ctx, h.admin, stayopsapp.CheckInParams{BookingID: bk1.ID}); err != nil {
+		t.Fatalf("check-in bk1: %v", err)
+	}
+
+	h.clk.Advance(24 * time.Hour)
+	co1, err := h.stayopsSvc.CheckOut(ctx, h.admin, stayopsapp.CheckOutParams{BookingID: bk1.ID})
+	if err != nil {
+		t.Fatalf("check-out bk1: %v", err)
+	}
+	if co1.Invoice.Status != "paid" {
+		t.Fatalf("expected invoice status paid, got %s", co1.Invoice.Status)
+	}
+	if !co1.Invoice.RemainingDueAmount.IsZero() {
+		t.Fatalf("expected remaining_due 0, got %s", co1.Invoice.RemainingDueAmount)
+	}
+	if co1.Invoice.PaidAt == nil {
+		t.Fatalf("expected paid_at to be set on paid invoice")
+	}
+	if !co1.Invoice.AlreadyPaidAmount.Equal(bk1.TotalAmount) {
+		t.Fatalf("expected already_paid %s, got %s", bk1.TotalAmount, co1.Invoice.AlreadyPaidAmount)
+	}
+	if len(co1.Lines) != 1 || co1.Lines[0].LineType != "room_charge" {
+		t.Fatalf("expected 1 room_charge line, got %+v", co1.Lines)
+	}
+	if co1.Booking.Status != "checked_out" {
+		t.Fatalf("expected booking checked_out, got %s", co1.Booking.Status)
+	}
+	if co1.Room.OperationalStatus != "cleaning" {
+		t.Fatalf("expected room cleaning, got %s", co1.Room.OperationalStatus)
+	}
+	if co1.Stay.CheckedOutAt == nil {
+		t.Fatalf("expected stay.checked_out_at to be set")
+	}
+
+	var outboxCount int
+	if err := h.pool.QueryRow(ctx, `SELECT COUNT(*) FROM outbox_events WHERE event_type = 'stay.checked_out' AND aggregate_id = $1`, co1.Stay.ID).Scan(&outboxCount); err != nil {
+		t.Fatalf("query outbox: %v", err)
+	}
+	if outboxCount != 1 {
+		t.Fatalf("expected 1 stay.checked_out outbox event, got %d", outboxCount)
+	}
+
+	// Duplicate checkout -> 409 Conflict.
+	if _, err := h.stayopsSvc.CheckOut(ctx, h.admin, stayopsapp.CheckOutParams{BookingID: bk1.ID}); errCode(err) != apperror.CodeConflict {
+		t.Fatalf("expected 409 on duplicate checkout, got: %v", err)
+	}
+
+	// Scenario 2: Online paid room + 2 extra services -> invoice status = issued, remaining_due == sum(services).
+	bk2, _, err := h.bookingSvc.CreateBooking(ctx, h.admin, bookingapp.CreateBookingParams{
+		CustomerID:     &h.customerAID,
+		RoomID:         &h.room2ID,
+		CheckIn:        "2026-12-02",
+		CheckOut:       "2026-12-04",
+		Adults:         2,
+		Children:       0,
+		IdempotencyKey: "co-bk-2",
+		RepresentativeGuest: bookingapp.GuestSnapshot{
+			FullName: "Nguyen Van A",
+			Phone:    "0901111111",
+		},
+	})
+	if err != nil {
+		t.Fatalf("create bk2: %v", err)
+	}
+	if _, err := h.walletSvc.CreatePaymentIntent(ctx, h.customerA, walletapp.CreatePaymentIntentParams{
+		BookingID:      &bk2.ID,
+		WalletAmount:   bk2.TotalAmount,
+		IdempotencyKey: "pay-co-bk-2",
+	}); err != nil {
+		t.Fatalf("pay bk2: %v", err)
+	}
+	ci2, err := h.stayopsSvc.CheckIn(ctx, h.admin, stayopsapp.CheckInParams{BookingID: bk2.ID})
+	if err != nil {
+		t.Fatalf("check-in bk2: %v", err)
+	}
+
+	minibar, err := h.propertySvc.CreateService(ctx, h.admin, propertyapp.CreateServiceParams{
+		Code:      "MINIBAR",
+		Name:      "Minibar Snack",
+		Category:  "fnb",
+		UnitPrice: decimal.NewFromInt(100_000),
+		Currency:  "VND",
+	})
+	if err != nil {
+		t.Fatalf("create minibar: %v", err)
+	}
+	c1, err := h.stayopsSvc.AddStayService(ctx, h.admin, stayopsapp.AddStayServiceParams{
+		StayID:    ci2.Stay.ID,
+		ServiceID: minibar.ID,
+		Quantity:  decimal.NewFromInt(2),
+	})
+	if err != nil {
+		t.Fatalf("add minibar 1: %v", err)
+	}
+	h.clk.Advance(time.Minute)
+	c2, err := h.stayopsSvc.AddStayService(ctx, h.admin, stayopsapp.AddStayServiceParams{
+		StayID:    ci2.Stay.ID,
+		ServiceID: minibar.ID,
+		Quantity:  decimal.NewFromInt(1),
+	})
+	if err != nil {
+		t.Fatalf("add minibar 2: %v", err)
+	}
+	expectedServicesTotal := c1.TotalAmount.Add(c2.TotalAmount)
+
+	// Scenario 3 (Atomic Rollback): Simulate room state transition failure -> verify ZERO invoices/lines & stay stays open!
+	failingSvc := stayopsapp.NewService(
+		h.txRunner,
+		stayopspg.NewRepository(h.pool),
+		h.bookingSvc,
+		failingCleaningRoomState{h.propertySvc},
+		h.propertySvc,
+		h.pricingSvc,
+		h.walletSvc,
+		h.peopleSvc,
+		h.rbacSvc,
+		h.auditSvc,
+		h.auditSvc,
+		h.clk,
+		id.NewUUIDGenerator(),
+	)
+	if _, err := failingSvc.CheckOut(ctx, h.admin, stayopsapp.CheckOutParams{BookingID: bk2.ID}); err == nil {
+		t.Fatalf("expected checkout to fail when MarkCleaning fails")
+	}
+
+	var invCount, lineCount int
+	if err := h.pool.QueryRow(ctx, `SELECT COUNT(*) FROM invoices WHERE booking_id = $1`, bk2.ID).Scan(&invCount); err != nil {
+		t.Fatalf("query invoices count: %v", err)
+	}
+	if invCount != 0 {
+		t.Fatalf("expected 0 invoices after rolled-back checkout, got %d", invCount)
+	}
+	if err := h.pool.QueryRow(ctx, `SELECT COUNT(*) FROM invoice_lines il JOIN invoices i ON i.id = il.invoice_id WHERE i.booking_id = $1`, bk2.ID).Scan(&lineCount); err != nil {
+		t.Fatalf("query invoice_lines count: %v", err)
+	}
+	if lineCount != 0 {
+		t.Fatalf("expected 0 invoice_lines after rolled-back checkout, got %d", lineCount)
+	}
+	reloadedBk2, err := h.bookingSvc.GetBookingByID(ctx, bk2.ID)
+	if err != nil {
+		t.Fatalf("reload bk2: %v", err)
+	}
+	if reloadedBk2.Status != "checked_in" {
+		t.Fatalf("expected bk2 to remain checked_in after rollback, got %s", reloadedBk2.Status)
+	}
+	var checkedOutAt *time.Time
+	if err := h.pool.QueryRow(ctx, `SELECT checked_out_at FROM stays WHERE id = $1`, ci2.Stay.ID).Scan(&checkedOutAt); err != nil {
+		t.Fatalf("query stay checked_out_at: %v", err)
+	}
+	if checkedOutAt != nil {
+		t.Fatalf("expected stay.checked_out_at to remain NULL after rollback")
+	}
+
+	// Now run real checkout for bk2 -> succeeds with status = issued and remaining_due == expectedServicesTotal!
+	co2, err := h.stayopsSvc.CheckOut(ctx, h.admin, stayopsapp.CheckOutParams{BookingID: bk2.ID})
+	if err != nil {
+		t.Fatalf("real check-out bk2: %v", err)
+	}
+	if co2.Invoice.Status != "issued" {
+		t.Fatalf("expected invoice status issued, got %s", co2.Invoice.Status)
+	}
+	if co2.Invoice.PaidAt != nil {
+		t.Fatalf("expected paid_at to be nil on issued invoice")
+	}
+	if !co2.Invoice.RemainingDueAmount.Equal(expectedServicesTotal) {
+		t.Fatalf("expected remaining_due %s, got %s", expectedServicesTotal, co2.Invoice.RemainingDueAmount)
+	}
+	if len(co2.Lines) != 3 {
+		t.Fatalf("expected 3 invoice lines (1 room + 2 services), got %d", len(co2.Lines))
+	}
+	if co2.Room.OperationalStatus != "cleaning" {
+		t.Fatalf("expected room 102 cleaning, got %s", co2.Room.OperationalStatus)
+	}
+}

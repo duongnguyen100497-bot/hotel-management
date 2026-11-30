@@ -40,6 +40,7 @@ func (h *Handler) RegisterRoutes(api *gin.RouterGroup, authMiddleware gin.Handle
 	}
 
 	secured.POST("/bookings/:id/check-in", rbacapp.RequirePermission(h.authorizer, "stay.check_in"), h.handleCheckIn)
+	secured.POST("/bookings/:id/check-out", rbacapp.RequirePermission(h.authorizer, "stay.check_out"), h.handleCheckOut)
 	secured.POST("/stays/:stayId/services", rbacapp.RequirePermission(h.authorizer, "stay.service.manage"), h.handleAddStayService)
 	secured.GET("/stays/:stayId/services", h.handleListStayServices)
 }
@@ -81,6 +82,45 @@ func (h *Handler) handleCheckIn(c *gin.Context) {
 		return
 	}
 	platformhttp.WriteJSON(c, http.StatusCreated, gin.H{"data": res})
+}
+
+type checkOutRequest struct {
+	Note string `json:"note"`
+}
+
+func (h *Handler) handleCheckOut(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	bookingID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid booking id", apperror.FieldError{
+			Field:   "id",
+			Message: "must be a valid UUID",
+		}))
+		return
+	}
+
+	var req checkOutRequest
+	if c.Request.Body != nil && c.Request.ContentLength != 0 {
+		if err := platformhttp.DecodeJSON(c, &req); err != nil && !errors.Is(err, io.EOF) {
+			platformhttp.WriteError(c, err)
+			return
+		}
+	}
+
+	res, err := h.svc.CheckOut(c.Request.Context(), actor, stayopsapp.CheckOutParams{
+		BookingID: bookingID,
+		Note:      req.Note,
+	})
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, gin.H{"data": res})
 }
 
 type addStayServiceRequest struct {

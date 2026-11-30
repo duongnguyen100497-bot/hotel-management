@@ -78,3 +78,52 @@ SELECT id, stay_id, service_id, service_name_snapshot, unit_price_snapshot, vat_
 FROM stay_service_consumptions
 WHERE stay_id = $1
 ORDER BY consumed_at ASC, id ASC;
+
+-- name: InsertInvoice :one
+INSERT INTO invoices (
+    id,
+    reference_code,
+    booking_id,
+    stay_id,
+    customer_id,
+    currency,
+    subtotal_amount,
+    vat_amount,
+    total_amount,
+    already_paid_amount,
+    remaining_due_amount,
+    status,
+    issued_at,
+    paid_at,
+    created_at,
+    updated_at,
+    version
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, 1
+)
+RETURNING id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version;
+
+-- name: InsertInvoiceLine :one
+INSERT INTO invoice_lines (
+    id,
+    invoice_id,
+    line_no,
+    line_type,
+    description,
+    quantity,
+    unit_price,
+    vat_rate,
+    subtotal_amount,
+    vat_amount,
+    line_total,
+    service_consumption_id
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+)
+RETURNING id, invoice_id, line_no, line_type, description, quantity, unit_price, vat_rate, subtotal_amount, vat_amount, line_total, service_consumption_id;
+
+-- name: ListInvoiceLinesByInvoiceID :many
+SELECT id, invoice_id, line_no, line_type, description, quantity, unit_price, vat_rate, subtotal_amount, vat_amount, line_total, service_consumption_id
+FROM invoice_lines
+WHERE invoice_id = $1
+ORDER BY line_no ASC;

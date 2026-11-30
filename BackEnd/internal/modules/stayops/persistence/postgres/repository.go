@@ -161,6 +161,108 @@ func mapServiceConsumption(c sqlcgen.StayServiceConsumption) domain.ServiceConsu
 	}
 }
 
+// InsertInvoice persists an immutable check-out invoice.
+func (r *Repository) InsertInvoice(ctx context.Context, inv domain.Invoice) (domain.Invoice, error) {
+	row, err := r.q(ctx).InsertInvoice(ctx, sqlcgen.InsertInvoiceParams{
+		ID:                 inv.ID,
+		ReferenceCode:      inv.ReferenceCode,
+		BookingID:          inv.BookingID,
+		StayID:             inv.StayID,
+		CustomerID:         inv.CustomerID,
+		Currency:           inv.Currency,
+		SubtotalAmount:     inv.SubtotalAmount,
+		VatAmount:          inv.VatAmount,
+		TotalAmount:        inv.TotalAmount,
+		AlreadyPaidAmount:  inv.AlreadyPaidAmount,
+		RemainingDueAmount: inv.RemainingDueAmount,
+		Status:             string(inv.Status),
+		IssuedAt:           inv.IssuedAt,
+		PaidAt:             inv.PaidAt,
+		CreatedAt:          inv.CreatedAt,
+	})
+	if err != nil {
+		if db.IsUniqueViolation(err) {
+			return domain.Invoice{}, apperror.Conflict("invoice already exists for this stay/booking")
+		}
+		return domain.Invoice{}, db.MapPgError(err)
+	}
+	return mapInvoice(row), nil
+}
+
+// InsertInvoiceLine persists an immutable invoice line item.
+func (r *Repository) InsertInvoiceLine(ctx context.Context, line domain.InvoiceLine) (domain.InvoiceLine, error) {
+	row, err := r.q(ctx).InsertInvoiceLine(ctx, sqlcgen.InsertInvoiceLineParams{
+		ID:                   line.ID,
+		InvoiceID:            line.InvoiceID,
+		LineNo:               int16(line.LineNo),
+		LineType:             string(line.LineType),
+		Description:          line.Description,
+		Quantity:             line.Quantity,
+		UnitPrice:            line.UnitPrice,
+		VatRate:              line.VatRate,
+		SubtotalAmount:       line.SubtotalAmount,
+		VatAmount:            line.VatAmount,
+		LineTotal:            line.LineTotal,
+		ServiceConsumptionID: line.ServiceConsumptionID,
+	})
+	if err != nil {
+		return domain.InvoiceLine{}, db.MapPgError(err)
+	}
+	return mapInvoiceLine(row), nil
+}
+
+// ListInvoiceLinesByInvoiceID lists all lines for an invoice ordered by line_no ASC.
+func (r *Repository) ListInvoiceLinesByInvoiceID(ctx context.Context, invoiceID uuid.UUID) ([]domain.InvoiceLine, error) {
+	rows, err := r.q(ctx).ListInvoiceLinesByInvoiceID(ctx, invoiceID)
+	if err != nil {
+		return nil, db.MapPgError(err)
+	}
+	out := make([]domain.InvoiceLine, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, mapInvoiceLine(row))
+	}
+	return out, nil
+}
+
+func mapInvoice(i sqlcgen.Invoice) domain.Invoice {
+	return domain.Invoice{
+		ID:                 i.ID,
+		ReferenceCode:      i.ReferenceCode,
+		BookingID:          i.BookingID,
+		StayID:             i.StayID,
+		CustomerID:         i.CustomerID,
+		Currency:           i.Currency,
+		SubtotalAmount:     i.SubtotalAmount,
+		VatAmount:          i.VatAmount,
+		TotalAmount:        i.TotalAmount,
+		AlreadyPaidAmount:  i.AlreadyPaidAmount,
+		RemainingDueAmount: i.RemainingDueAmount,
+		Status:             domain.InvoiceStatus(i.Status),
+		IssuedAt:           i.IssuedAt,
+		PaidAt:             i.PaidAt,
+		CreatedAt:          i.CreatedAt,
+		UpdatedAt:          i.UpdatedAt,
+		Version:            int(i.Version),
+	}
+}
+
+func mapInvoiceLine(l sqlcgen.InvoiceLine) domain.InvoiceLine {
+	return domain.InvoiceLine{
+		ID:                   l.ID,
+		InvoiceID:            l.InvoiceID,
+		LineNo:               int(l.LineNo),
+		LineType:             domain.InvoiceLineType(l.LineType),
+		Description:          l.Description,
+		Quantity:             l.Quantity,
+		UnitPrice:            l.UnitPrice,
+		VatRate:              l.VatRate,
+		SubtotalAmount:       l.SubtotalAmount,
+		VatAmount:            l.VatAmount,
+		LineTotal:            l.LineTotal,
+		ServiceConsumptionID: l.ServiceConsumptionID,
+	}
+}
+
 func mapStay(s sqlcgen.Stay) domain.Stay {
 	return domain.Stay{
 		ID:           s.ID,

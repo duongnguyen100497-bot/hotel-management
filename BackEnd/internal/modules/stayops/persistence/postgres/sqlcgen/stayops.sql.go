@@ -129,6 +129,158 @@ func (q *Queries) GetStayByIDForUpdate(ctx context.Context, id uuid.UUID) (Stay,
 	return i, err
 }
 
+const insertInvoice = `-- name: InsertInvoice :one
+INSERT INTO invoices (
+    id,
+    reference_code,
+    booking_id,
+    stay_id,
+    customer_id,
+    currency,
+    subtotal_amount,
+    vat_amount,
+    total_amount,
+    already_paid_amount,
+    remaining_due_amount,
+    status,
+    issued_at,
+    paid_at,
+    created_at,
+    updated_at,
+    version
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, 1
+)
+RETURNING id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version
+`
+
+type InsertInvoiceParams struct {
+	ID                 uuid.UUID       `json:"id"`
+	ReferenceCode      string          `json:"reference_code"`
+	BookingID          uuid.UUID       `json:"booking_id"`
+	StayID             uuid.UUID       `json:"stay_id"`
+	CustomerID         uuid.UUID       `json:"customer_id"`
+	Currency           string          `json:"currency"`
+	SubtotalAmount     decimal.Decimal `json:"subtotal_amount"`
+	VatAmount          decimal.Decimal `json:"vat_amount"`
+	TotalAmount        decimal.Decimal `json:"total_amount"`
+	AlreadyPaidAmount  decimal.Decimal `json:"already_paid_amount"`
+	RemainingDueAmount decimal.Decimal `json:"remaining_due_amount"`
+	Status             string          `json:"status"`
+	IssuedAt           time.Time       `json:"issued_at"`
+	PaidAt             *time.Time      `json:"paid_at"`
+	CreatedAt          time.Time       `json:"created_at"`
+}
+
+func (q *Queries) InsertInvoice(ctx context.Context, arg InsertInvoiceParams) (Invoice, error) {
+	row := q.db.QueryRow(ctx, insertInvoice,
+		arg.ID,
+		arg.ReferenceCode,
+		arg.BookingID,
+		arg.StayID,
+		arg.CustomerID,
+		arg.Currency,
+		arg.SubtotalAmount,
+		arg.VatAmount,
+		arg.TotalAmount,
+		arg.AlreadyPaidAmount,
+		arg.RemainingDueAmount,
+		arg.Status,
+		arg.IssuedAt,
+		arg.PaidAt,
+		arg.CreatedAt,
+	)
+	var i Invoice
+	err := row.Scan(
+		&i.ID,
+		&i.ReferenceCode,
+		&i.BookingID,
+		&i.StayID,
+		&i.CustomerID,
+		&i.Currency,
+		&i.SubtotalAmount,
+		&i.VatAmount,
+		&i.TotalAmount,
+		&i.AlreadyPaidAmount,
+		&i.RemainingDueAmount,
+		&i.Status,
+		&i.IssuedAt,
+		&i.PaidAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Version,
+	)
+	return i, err
+}
+
+const insertInvoiceLine = `-- name: InsertInvoiceLine :one
+INSERT INTO invoice_lines (
+    id,
+    invoice_id,
+    line_no,
+    line_type,
+    description,
+    quantity,
+    unit_price,
+    vat_rate,
+    subtotal_amount,
+    vat_amount,
+    line_total,
+    service_consumption_id
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+)
+RETURNING id, invoice_id, line_no, line_type, description, quantity, unit_price, vat_rate, subtotal_amount, vat_amount, line_total, service_consumption_id
+`
+
+type InsertInvoiceLineParams struct {
+	ID                   uuid.UUID       `json:"id"`
+	InvoiceID            uuid.UUID       `json:"invoice_id"`
+	LineNo               int16           `json:"line_no"`
+	LineType             string          `json:"line_type"`
+	Description          string          `json:"description"`
+	Quantity             decimal.Decimal `json:"quantity"`
+	UnitPrice            decimal.Decimal `json:"unit_price"`
+	VatRate              decimal.Decimal `json:"vat_rate"`
+	SubtotalAmount       decimal.Decimal `json:"subtotal_amount"`
+	VatAmount            decimal.Decimal `json:"vat_amount"`
+	LineTotal            decimal.Decimal `json:"line_total"`
+	ServiceConsumptionID *uuid.UUID      `json:"service_consumption_id"`
+}
+
+func (q *Queries) InsertInvoiceLine(ctx context.Context, arg InsertInvoiceLineParams) (InvoiceLine, error) {
+	row := q.db.QueryRow(ctx, insertInvoiceLine,
+		arg.ID,
+		arg.InvoiceID,
+		arg.LineNo,
+		arg.LineType,
+		arg.Description,
+		arg.Quantity,
+		arg.UnitPrice,
+		arg.VatRate,
+		arg.SubtotalAmount,
+		arg.VatAmount,
+		arg.LineTotal,
+		arg.ServiceConsumptionID,
+	)
+	var i InvoiceLine
+	err := row.Scan(
+		&i.ID,
+		&i.InvoiceID,
+		&i.LineNo,
+		&i.LineType,
+		&i.Description,
+		&i.Quantity,
+		&i.UnitPrice,
+		&i.VatRate,
+		&i.SubtotalAmount,
+		&i.VatAmount,
+		&i.LineTotal,
+		&i.ServiceConsumptionID,
+	)
+	return i, err
+}
+
 const insertStay = `-- name: InsertStay :one
 INSERT INTO stays (
     id,
@@ -257,6 +409,46 @@ func (q *Queries) InsertStayServiceConsumption(ctx context.Context, arg InsertSt
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listInvoiceLinesByInvoiceID = `-- name: ListInvoiceLinesByInvoiceID :many
+SELECT id, invoice_id, line_no, line_type, description, quantity, unit_price, vat_rate, subtotal_amount, vat_amount, line_total, service_consumption_id
+FROM invoice_lines
+WHERE invoice_id = $1
+ORDER BY line_no ASC
+`
+
+func (q *Queries) ListInvoiceLinesByInvoiceID(ctx context.Context, invoiceID uuid.UUID) ([]InvoiceLine, error) {
+	rows, err := q.db.Query(ctx, listInvoiceLinesByInvoiceID, invoiceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InvoiceLine{}
+	for rows.Next() {
+		var i InvoiceLine
+		if err := rows.Scan(
+			&i.ID,
+			&i.InvoiceID,
+			&i.LineNo,
+			&i.LineType,
+			&i.Description,
+			&i.Quantity,
+			&i.UnitPrice,
+			&i.VatRate,
+			&i.SubtotalAmount,
+			&i.VatAmount,
+			&i.LineTotal,
+			&i.ServiceConsumptionID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listStayServiceConsumptionsByStayID = `-- name: ListStayServiceConsumptionsByStayID :many
