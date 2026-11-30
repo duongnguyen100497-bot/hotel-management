@@ -25,6 +25,7 @@ const (
 	EventPaymentLateCredited         = "payment.late_transfer_credited"
 	EventPaymentRefundCredited       = "payment.refund_credited"
 	EventStayCheckedOut              = "stay.checked_out"
+	EventInvoicePaymentRecorded      = "invoice.payment_recorded"
 )
 
 // PasswordResetEmailPayload is the outbox payload for identity.password_reset_requested.
@@ -109,6 +110,7 @@ func (d *EmailDispatcher) RegisterHandlers(worker *Worker) {
 	worker.Register(EventPaymentLateCredited, d.handleGenericNotification("Thông báo cộng ví từ giao dịch chuyển khoản trễ"))
 	worker.Register(EventPaymentRefundCredited, d.handleGenericNotification("Thông báo hoàn tiền vào ví khách hàng"))
 	worker.Register(EventStayCheckedOut, d.handleGenericNotification("Hóa đơn thanh toán lưu trú (Check-out)"))
+	worker.Register(EventInvoicePaymentRecorded, d.handleGenericNotification("Xác nhận thanh toán hóa đơn tại quầy"))
 }
 
 func (d *EmailDispatcher) alreadySent(eventID uuid.UUID) bool {

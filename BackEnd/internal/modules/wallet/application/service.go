@@ -68,6 +68,7 @@ type Repository interface {
 
 	InsertPaymentAllocation(ctx context.Context, alloc domain.PaymentAllocation) (domain.PaymentAllocation, error)
 	ListPaymentAllocationsByIntentID(ctx context.Context, intentID uuid.UUID) ([]domain.PaymentAllocation, error)
+	ListPaymentAllocationsByBookingID(ctx context.Context, bookingID uuid.UUID) ([]domain.PaymentAllocation, error)
 
 	GetPaymentIntentByBankReferenceForUpdate(ctx context.Context, bankRef string) (*domain.PaymentIntent, error)
 	InsertBankReceiptIfNotExists(ctx context.Context, receipt domain.BankReceipt) (domain.BankReceipt, bool, error)

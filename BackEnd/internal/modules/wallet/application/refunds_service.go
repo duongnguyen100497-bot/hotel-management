@@ -295,6 +295,12 @@ func (s *Service) GetNetSettledByBooking(ctx context.Context, bookingID uuid.UUI
 	return net, nil
 }
 
+// ListPaymentAllocationsByBooking returns all pre-paid online payment allocations for a booking.
+// Exported for Phase 5 (stayops.GetInvoiceDetail).
+func (s *Service) ListPaymentAllocationsByBooking(ctx context.Context, bookingID uuid.UUID) ([]domain.PaymentAllocation, error) {
+	return s.repo.ListPaymentAllocationsByBookingID(ctx, bookingID)
+}
+
 // DebitForInvoicePayment atomically debits a customer's wallet for a counter invoice payment (`invoice_payment`).
 // Exported for Phase 5 (stayops.RecordInvoicePayment when method == "wallet").
 func (s *Service) DebitForInvoicePayment(

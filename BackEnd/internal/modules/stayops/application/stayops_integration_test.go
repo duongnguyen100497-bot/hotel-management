@@ -775,3 +775,261 @@ func TestAtomicCheckOutWorkflow(t *testing.T) {
 		t.Fatalf("expected room 102 cleaning, got %s", co2.Room.OperationalStatus)
 	}
 }
+
+func TestCounterInvoicePaymentsAndReadAPIs(t *testing.T) {
+	ctx := context.Background()
+	h := setupStayOpsHarness(t)
+
+	// Deposit 1,000,000 VND into Customer A's wallet for counter wallet settlement.
+	if _, err := h.walletSvc.ManualDeposit(ctx, h.admin, walletapp.ManualDepositParams{
+		CustomerID:     h.customerAID,
+		Amount:         decimal.NewFromInt(1_000_000),
+		Note:           "Customer A wallet balance",
+		IdempotencyKey: "dep-inv-a-1",
+	}); err != nil {
+		t.Fatalf("deposit customer A: %v", err)
+	}
+
+	// Full Walk-in E2E flow:
+	// 1. Create walk-in booking (1 night = 1,000,000 + 10% VAT = 1,100,000 VND).
+	walkInBk, _, err := h.bookingSvc.CreateBooking(ctx, h.admin, bookingapp.CreateBookingParams{
+		CustomerID:     &h.customerAID,
+		RoomID:         &h.room1ID,
+		CheckIn:        "2026-12-01",
+		CheckOut:       "2026-12-02",
+		Adults:         2,
+		Children:       0,
+		IdempotencyKey: "walkin-e2e-1",
+		RepresentativeGuest: bookingapp.GuestSnapshot{
+			FullName: "Nguyen Van A",
+			Phone:    "0901111111",
+		},
+	})
+	if err != nil {
+		t.Fatalf("create walk-in booking: %v", err)
+	}
+
+	// 2. Staff confirms walk-in booking (no prepayment).
+	if _, err := h.bookingSvc.ConfirmBooking(ctx, h.admin, walkInBk.ID, "walk-in confirmed"); err != nil {
+		t.Fatalf("confirm walk-in: %v", err)
+	}
+
+	// 3. Check-in.
+	ci, err := h.stayopsSvc.CheckIn(ctx, h.admin, stayopsapp.CheckInParams{BookingID: walkInBk.ID})
+	if err != nil {
+		t.Fatalf("check-in walk-in: %v", err)
+	}
+
+	// 4. Add ancillary service (200,000 + 10% VAT = 220,000 VND).
+	svcItem, err := h.propertySvc.CreateService(ctx, h.admin, propertyapp.CreateServiceParams{
+		Code:      "DINNER",
+		Name:      "Room Service Dinner",
+		Category:  "fnb",
+		UnitPrice: decimal.NewFromInt(200_000),
+		Currency:  "VND",
+	})
+	if err != nil {
+		t.Fatalf("create service: %v", err)
+	}
+	if _, err := h.stayopsSvc.AddStayService(ctx, h.admin, stayopsapp.AddStayServiceParams{
+		StayID:    ci.Stay.ID,
+		ServiceID: svcItem.ID,
+		Quantity:  decimal.NewFromInt(1),
+	}); err != nil {
+		t.Fatalf("add stay service: %v", err)
+	}
+
+	// 5. Check-out -> invoice status = issued, remaining_due = 1,320,000 VND, room = cleaning.
+	h.clk.Advance(24 * time.Hour)
+	co, err := h.stayopsSvc.CheckOut(ctx, h.admin, stayopsapp.CheckOutParams{BookingID: walkInBk.ID})
+	if err != nil {
+		t.Fatalf("check-out walk-in: %v", err)
+	}
+	invID := co.Invoice.ID
+	if co.Invoice.Status != "issued" {
+		t.Fatalf("expected issued invoice, got %s", co.Invoice.Status)
+	}
+	if !co.Invoice.RemainingDueAmount.Equal(decimal.NewFromInt(1_320_000)) {
+		t.Fatalf("expected remaining_due 1320000, got %s", co.Invoice.RemainingDueAmount)
+	}
+	if co.Room.OperationalStatus != "cleaning" {
+		t.Fatalf("expected room cleaning after checkout, got %s", co.Room.OperationalStatus)
+	}
+
+	// 6. Pay 500,000 VND in cash -> partially_paid (remaining 820,000).
+	p1, err := h.stayopsSvc.RecordInvoicePayment(ctx, h.admin, stayopsapp.RecordInvoicePaymentParams{
+		InvoiceID:      invID,
+		Method:         stayopsapp.InvoicePaymentMethod("cash"),
+		Amount:         decimal.NewFromInt(500_000),
+		Note:           "Cash partial payment",
+		IdempotencyKey: "pay-cash-1",
+	})
+	if err != nil {
+		t.Fatalf("record cash payment: %v", err)
+	}
+	if p1.Replayed {
+		t.Fatalf("expected Replayed=false on first payment")
+	}
+	if p1.Invoice.Status != "partially_paid" {
+		t.Fatalf("expected partially_paid, got %s", p1.Invoice.Status)
+	}
+	if !p1.Invoice.RemainingDueAmount.Equal(decimal.NewFromInt(820_000)) {
+		t.Fatalf("expected remaining_due 820000, got %s", p1.Invoice.RemainingDueAmount)
+	}
+
+	// Replay same Idempotency-Key -> Replayed=true, no double recording.
+	p1Replay, err := h.stayopsSvc.RecordInvoicePayment(ctx, h.admin, stayopsapp.RecordInvoicePaymentParams{
+		InvoiceID:      invID,
+		Method:         stayopsapp.InvoicePaymentMethod("cash"),
+		Amount:         decimal.NewFromInt(500_000),
+		Note:           "Cash partial payment",
+		IdempotencyKey: "pay-cash-1",
+	})
+	if err != nil {
+		t.Fatalf("replay cash payment: %v", err)
+	}
+	if !p1Replay.Replayed || p1Replay.Payment.ID != p1.Payment.ID {
+		t.Fatalf("expected idempotent replay of payment %s, got replayed=%v id=%s", p1.Payment.ID, p1Replay.Replayed, p1Replay.Payment.ID)
+	}
+
+	// Overpayment (> 820,000) -> 409 Conflict.
+	if _, err := h.stayopsSvc.RecordInvoicePayment(ctx, h.admin, stayopsapp.RecordInvoicePaymentParams{
+		InvoiceID:      invID,
+		Method:         stayopsapp.InvoicePaymentMethod("cash"),
+		Amount:         decimal.NewFromInt(820_001),
+		IdempotencyKey: "pay-over-1",
+	}); errCode(err) != apperror.CodeConflict {
+		t.Fatalf("expected 409 conflict on overpayment, got: %v", err)
+	}
+
+	// 7. Pay remaining 820,000 VND via wallet -> wallet decreases by 820,000 (1,000,000 -> 180,000), invoice -> paid!
+	p2, err := h.stayopsSvc.RecordInvoicePayment(ctx, h.admin, stayopsapp.RecordInvoicePaymentParams{
+		InvoiceID:      invID,
+		Method:         stayopsapp.InvoicePaymentMethod("wallet"),
+		Amount:         decimal.NewFromInt(820_000),
+		Note:           "Wallet settlement at counter",
+		IdempotencyKey: "pay-wallet-1",
+	})
+	if err != nil {
+		t.Fatalf("record wallet invoice payment: %v", err)
+	}
+	if p2.Invoice.Status != "paid" || !p2.Invoice.RemainingDueAmount.IsZero() || p2.Invoice.PaidAt == nil {
+		t.Fatalf("expected invoice paid with 0 remaining, got status=%s remaining=%s paidAt=%v", p2.Invoice.Status, p2.Invoice.RemainingDueAmount, p2.Invoice.PaidAt)
+	}
+	if p2.Payment.WalletLedgerEntryID == nil {
+		t.Fatalf("expected wallet_ledger_entry_id to be linked on wallet invoice payment")
+	}
+
+	// Verify wallet balance and ledger entry.
+	wAfter, err := h.walletSvc.GetWallet(ctx, h.customerA, nil)
+	if err != nil {
+		t.Fatalf("get customer A wallet: %v", err)
+	}
+	if !wAfter.AvailableBalance.Equal(decimal.NewFromInt(180_000)) {
+		t.Fatalf("expected wallet available_balance 180000, got %s", wAfter.AvailableBalance)
+	}
+	ledgerPage, err := h.walletSvc.ListLedger(ctx, h.customerA, walletapp.ListLedgerFilter{EntryType: "invoice_payment"})
+	if err != nil {
+		t.Fatalf("list invoice_payment ledger: %v", err)
+	}
+	if len(ledgerPage.Data) != 1 || !ledgerPage.Data[0].Amount.Equal(decimal.NewFromInt(820_000)) {
+		t.Fatalf("expected 1 invoice_payment ledger entry for 820000, got %+v", ledgerPage.Data)
+	}
+
+	// Attempt to pay 1 VND on already-paid invoice -> 409 Conflict.
+	if _, err := h.stayopsSvc.RecordInvoicePayment(ctx, h.admin, stayopsapp.RecordInvoicePaymentParams{
+		InvoiceID:      invID,
+		Method:         stayopsapp.InvoicePaymentMethod("cash"),
+		Amount:         decimal.NewFromInt(1),
+		IdempotencyKey: "pay-after-paid",
+	}); errCode(err) != apperror.CodeConflict {
+		t.Fatalf("expected 409 conflict paying already paid invoice, got: %v", err)
+	}
+
+	// 8. Room-ready transition (cleaning -> available) via propertySvc.MarkReady.
+	readyRoom, err := h.propertySvc.MarkReady(ctx, h.admin, h.room1ID, "Housekeeping completed", nil)
+	if err != nil {
+		t.Fatalf("mark room ready: %v", err)
+	}
+	if readyRoom.OperationalStatus != "available" {
+		t.Fatalf("expected room 101 available after MarkReady, got %s", readyRoom.OperationalStatus)
+	}
+
+	// 9. Invoice read APIs & ownership guard.
+	// Negative ownership: Customer B cannot view Customer A's invoice -> 403 Forbidden.
+	if _, err := h.stayopsSvc.GetInvoiceDetail(ctx, h.customerB, invID); errCode(err) != apperror.CodeForbidden {
+		t.Fatalf("expected 403 for customer B reading customer A invoice, got: %v", err)
+	}
+
+	// Customer A reads own invoice detail.
+	detail, err := h.stayopsSvc.GetInvoiceDetail(ctx, h.customerA, invID)
+	if err != nil {
+		t.Fatalf("customer A get invoice detail: %v", err)
+	}
+	if len(detail.Lines) != 2 || len(detail.Payments) != 2 {
+		t.Fatalf("expected 2 lines & 2 counter payments, got %d lines & %d payments", len(detail.Lines), len(detail.Payments))
+	}
+
+	// Customer A lists own invoices via /me/invoices.
+	myPage, err := h.stayopsSvc.ListMyInvoices(ctx, h.customerA, stayopsapp.ListInvoicesFilter{Limit: 10})
+	if err != nil {
+		t.Fatalf("list my invoices: %v", err)
+	}
+	if len(myPage.Data) != 1 || myPage.Data[0].ID != invID {
+		t.Fatalf("expected 1 invoice for customer A, got %+v", myPage.Data)
+	}
+
+	// Staff lists invoices with status filter.
+	staffPage, err := h.stayopsSvc.ListInvoices(ctx, h.admin, stayopsapp.ListInvoicesFilter{
+		Status: "paid",
+		Limit:  10,
+	})
+	if err != nil {
+		t.Fatalf("staff list invoices: %v", err)
+	}
+	if len(staffPage.Data) != 1 || staffPage.Data[0].ID != invID {
+		t.Fatalf("expected 1 paid invoice in staff list, got %+v", staffPage.Data)
+	}
+
+	// 10. Phase 6 InvoicePaymentReader port verification.
+	rangeFrom := h.clk.Now().Add(-time.Hour)
+	rangeTo := h.clk.Now().Add(time.Hour)
+	sumPayments, err := h.stayopsSvc.SumInvoicePaymentsInRange(ctx, rangeFrom, rangeTo)
+	if err != nil {
+		t.Fatalf("SumInvoicePaymentsInRange: %v", err)
+	}
+	if !sumPayments.Equal(decimal.NewFromInt(1_320_000)) {
+		t.Fatalf("expected counter payments sum 1320000, got %s", sumPayments)
+	}
+	rangePayments, err := h.stayopsSvc.ListInvoicePaymentsInRange(ctx, rangeFrom, rangeTo)
+	if err != nil {
+		t.Fatalf("ListInvoicePaymentsInRange: %v", err)
+	}
+	if len(rangePayments) != 2 {
+		t.Fatalf("expected 2 counter payments in range, got %d", len(rangePayments))
+	}
+
+	// 11. HTTP smoke test on GET /api/v1/invoices/:id (403 for customer B, 200 for customer A).
+	gin.SetMode(gin.TestMode)
+	handler := stayopshttp.NewHandler(h.stayopsSvc, h.rbacSvc)
+	makeRouter := func(p auth.Principal) *gin.Engine {
+		return platformhttp.NewRouter(platformhttp.RouterConfig{}, func(api *gin.RouterGroup) {
+			handler.RegisterRoutes(api, func(c *gin.Context) {
+				c.Request = c.Request.WithContext(auth.WithPrincipal(c.Request.Context(), p))
+				c.Next()
+			})
+		})
+	}
+
+	recB := httptest.NewRecorder()
+	makeRouter(h.customerB).ServeHTTP(recB, httptest.NewRequest(http.MethodGet, "/api/v1/invoices/"+invID.String(), nil))
+	if recB.Code != http.StatusForbidden {
+		t.Fatalf("expected HTTP 403 for customer B, got %d: %s", recB.Code, recB.Body.String())
+	}
+
+	recA := httptest.NewRecorder()
+	makeRouter(h.customerA).ServeHTTP(recA, httptest.NewRequest(http.MethodGet, "/api/v1/me/invoices", nil))
+	if recA.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200 for customer A /me/invoices, got %d: %s", recA.Code, recA.Body.String())
+	}
+}

@@ -2123,6 +2123,85 @@ paths:
         "404":
           description: Stay not found
 
+  /api/v1/invoices/{id}/payments:
+    post:
+      summary: Record a counter payment (cash, bank_transfer, wallet) against an invoice (`payment.record`, requires Idempotency-Key)
+      operationId: recordInvoicePayment
+      tags:
+        - StayOps
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        "201":
+          description: Counter payment recorded and invoice updated
+        "200":
+          description: Idempotent replay of existing counter payment
+        "403":
+          description: Forbidden
+        "409":
+          description: Invoice already paid, amount exceeds remaining due, or insufficient wallet balance
+
+  /api/v1/invoices:
+    get:
+      summary: List invoices with status, customerId, date range filters and cursor pagination (`invoice.read`)
+      operationId: listInvoices
+      tags:
+        - StayOps
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Cursor-paginated invoices
+        "403":
+          description: Forbidden
+
+  /api/v1/invoices/{id}:
+    get:
+      summary: Get invoice details including immutable lines, counter payments, and pre-paid allocations (staff `invoice.read` or owner)
+      operationId: getInvoiceDetail
+      tags:
+        - StayOps
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Invoice details
+        "403":
+          description: Forbidden
+        "404":
+          description: Invoice not found
+
+  /api/v1/me/invoices:
+    get:
+      summary: List authenticated customer's own invoices with cursor pagination
+      operationId: listMyInvoices
+      tags:
+        - StayOps
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Cursor-paginated customer invoices
+
 components:
   securitySchemes:
     BearerAuth:

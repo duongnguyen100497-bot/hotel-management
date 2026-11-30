@@ -178,6 +178,12 @@ FROM payment_allocations
 WHERE payment_intent_id = $1
 ORDER BY settled_at ASC, id ASC;
 
+-- name: ListPaymentAllocationsByBookingID :many
+SELECT id, payment_intent_id, booking_id, wallet_ledger_entry_id, bank_receipt_id, amount, source, settled_at
+FROM payment_allocations
+WHERE booking_id = $1
+ORDER BY settled_at ASC, id ASC;
+
 -- name: GetPaymentIntentByBankReferenceForUpdate :one
 SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
 FROM payment_intents

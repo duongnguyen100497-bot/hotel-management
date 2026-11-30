@@ -27,6 +27,95 @@ func (q *Queries) CountOccupiedStaysAt(ctx context.Context, checkedInAt time.Tim
 	return column_1, err
 }
 
+const getInvoiceByID = `-- name: GetInvoiceByID :one
+SELECT id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version
+FROM invoices
+WHERE id = $1
+`
+
+func (q *Queries) GetInvoiceByID(ctx context.Context, id uuid.UUID) (Invoice, error) {
+	row := q.db.QueryRow(ctx, getInvoiceByID, id)
+	var i Invoice
+	err := row.Scan(
+		&i.ID,
+		&i.ReferenceCode,
+		&i.BookingID,
+		&i.StayID,
+		&i.CustomerID,
+		&i.Currency,
+		&i.SubtotalAmount,
+		&i.VatAmount,
+		&i.TotalAmount,
+		&i.AlreadyPaidAmount,
+		&i.RemainingDueAmount,
+		&i.Status,
+		&i.IssuedAt,
+		&i.PaidAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Version,
+	)
+	return i, err
+}
+
+const getInvoiceByIDForUpdate = `-- name: GetInvoiceByIDForUpdate :one
+SELECT id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version
+FROM invoices
+WHERE id = $1
+FOR UPDATE
+`
+
+func (q *Queries) GetInvoiceByIDForUpdate(ctx context.Context, id uuid.UUID) (Invoice, error) {
+	row := q.db.QueryRow(ctx, getInvoiceByIDForUpdate, id)
+	var i Invoice
+	err := row.Scan(
+		&i.ID,
+		&i.ReferenceCode,
+		&i.BookingID,
+		&i.StayID,
+		&i.CustomerID,
+		&i.Currency,
+		&i.SubtotalAmount,
+		&i.VatAmount,
+		&i.TotalAmount,
+		&i.AlreadyPaidAmount,
+		&i.RemainingDueAmount,
+		&i.Status,
+		&i.IssuedAt,
+		&i.PaidAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Version,
+	)
+	return i, err
+}
+
+const getInvoicePaymentByIdempotencyKey = `-- name: GetInvoicePaymentByIdempotencyKey :one
+SELECT id, reference_code, invoice_id, booking_id, method, amount, currency, wallet_ledger_entry_id, idempotency_key, note, recorded_by, recorded_at
+FROM invoice_payments
+WHERE idempotency_key = $1
+`
+
+func (q *Queries) GetInvoicePaymentByIdempotencyKey(ctx context.Context, idempotencyKey string) (InvoicePayment, error) {
+	row := q.db.QueryRow(ctx, getInvoicePaymentByIdempotencyKey, idempotencyKey)
+	var i InvoicePayment
+	err := row.Scan(
+		&i.ID,
+		&i.ReferenceCode,
+		&i.InvoiceID,
+		&i.BookingID,
+		&i.Method,
+		&i.Amount,
+		&i.Currency,
+		&i.WalletLedgerEntryID,
+		&i.IdempotencyKey,
+		&i.Note,
+		&i.RecordedBy,
+		&i.RecordedAt,
+	)
+	return i, err
+}
+
 const getStayByBookingID = `-- name: GetStayByBookingID :one
 SELECT id, booking_id, room_id, checked_in_at, checked_out_at, checked_in_by, checked_out_by, note, created_at, updated_at, version
 FROM stays
@@ -281,6 +370,74 @@ func (q *Queries) InsertInvoiceLine(ctx context.Context, arg InsertInvoiceLinePa
 	return i, err
 }
 
+const insertInvoicePayment = `-- name: InsertInvoicePayment :one
+INSERT INTO invoice_payments (
+    id,
+    reference_code,
+    invoice_id,
+    booking_id,
+    method,
+    amount,
+    currency,
+    wallet_ledger_entry_id,
+    idempotency_key,
+    note,
+    recorded_by,
+    recorded_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+)
+RETURNING id, reference_code, invoice_id, booking_id, method, amount, currency, wallet_ledger_entry_id, idempotency_key, note, recorded_by, recorded_at
+`
+
+type InsertInvoicePaymentParams struct {
+	ID                  uuid.UUID       `json:"id"`
+	ReferenceCode       string          `json:"reference_code"`
+	InvoiceID           uuid.UUID       `json:"invoice_id"`
+	BookingID           uuid.UUID       `json:"booking_id"`
+	Method              string          `json:"method"`
+	Amount              decimal.Decimal `json:"amount"`
+	Currency            string          `json:"currency"`
+	WalletLedgerEntryID *uuid.UUID      `json:"wallet_ledger_entry_id"`
+	IdempotencyKey      string          `json:"idempotency_key"`
+	Note                string          `json:"note"`
+	RecordedBy          uuid.UUID       `json:"recorded_by"`
+	RecordedAt          time.Time       `json:"recorded_at"`
+}
+
+func (q *Queries) InsertInvoicePayment(ctx context.Context, arg InsertInvoicePaymentParams) (InvoicePayment, error) {
+	row := q.db.QueryRow(ctx, insertInvoicePayment,
+		arg.ID,
+		arg.ReferenceCode,
+		arg.InvoiceID,
+		arg.BookingID,
+		arg.Method,
+		arg.Amount,
+		arg.Currency,
+		arg.WalletLedgerEntryID,
+		arg.IdempotencyKey,
+		arg.Note,
+		arg.RecordedBy,
+		arg.RecordedAt,
+	)
+	var i InvoicePayment
+	err := row.Scan(
+		&i.ID,
+		&i.ReferenceCode,
+		&i.InvoiceID,
+		&i.BookingID,
+		&i.Method,
+		&i.Amount,
+		&i.Currency,
+		&i.WalletLedgerEntryID,
+		&i.IdempotencyKey,
+		&i.Note,
+		&i.RecordedBy,
+		&i.RecordedAt,
+	)
+	return i, err
+}
+
 const insertStay = `-- name: InsertStay :one
 INSERT INTO stays (
     id,
@@ -451,6 +608,92 @@ func (q *Queries) ListInvoiceLinesByInvoiceID(ctx context.Context, invoiceID uui
 	return items, nil
 }
 
+const listInvoicePaymentsByInvoiceID = `-- name: ListInvoicePaymentsByInvoiceID :many
+SELECT id, reference_code, invoice_id, booking_id, method, amount, currency, wallet_ledger_entry_id, idempotency_key, note, recorded_by, recorded_at
+FROM invoice_payments
+WHERE invoice_id = $1
+ORDER BY recorded_at ASC, id ASC
+`
+
+func (q *Queries) ListInvoicePaymentsByInvoiceID(ctx context.Context, invoiceID uuid.UUID) ([]InvoicePayment, error) {
+	rows, err := q.db.Query(ctx, listInvoicePaymentsByInvoiceID, invoiceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InvoicePayment{}
+	for rows.Next() {
+		var i InvoicePayment
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReferenceCode,
+			&i.InvoiceID,
+			&i.BookingID,
+			&i.Method,
+			&i.Amount,
+			&i.Currency,
+			&i.WalletLedgerEntryID,
+			&i.IdempotencyKey,
+			&i.Note,
+			&i.RecordedBy,
+			&i.RecordedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInvoicePaymentsInRange = `-- name: ListInvoicePaymentsInRange :many
+SELECT id, reference_code, invoice_id, booking_id, method, amount, currency, wallet_ledger_entry_id, idempotency_key, note, recorded_by, recorded_at
+FROM invoice_payments
+WHERE recorded_at >= $1
+  AND recorded_at < $2
+ORDER BY recorded_at ASC, id ASC
+`
+
+type ListInvoicePaymentsInRangeParams struct {
+	RecordedAt   time.Time `json:"recorded_at"`
+	RecordedAt_2 time.Time `json:"recorded_at_2"`
+}
+
+func (q *Queries) ListInvoicePaymentsInRange(ctx context.Context, arg ListInvoicePaymentsInRangeParams) ([]InvoicePayment, error) {
+	rows, err := q.db.Query(ctx, listInvoicePaymentsInRange, arg.RecordedAt, arg.RecordedAt_2)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InvoicePayment{}
+	for rows.Next() {
+		var i InvoicePayment
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReferenceCode,
+			&i.InvoiceID,
+			&i.BookingID,
+			&i.Method,
+			&i.Amount,
+			&i.Currency,
+			&i.WalletLedgerEntryID,
+			&i.IdempotencyKey,
+			&i.Note,
+			&i.RecordedBy,
+			&i.RecordedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStayServiceConsumptionsByStayID = `-- name: ListStayServiceConsumptionsByStayID :many
 SELECT id, stay_id, service_id, service_name_snapshot, unit_price_snapshot, vat_rate_id, vat_rate_snapshot, quantity, subtotal_amount, vat_amount, total_amount, consumed_at, added_by, created_at
 FROM stay_service_consumptions
@@ -522,6 +765,78 @@ func (q *Queries) MarkStayCheckedOut(ctx context.Context, arg MarkStayCheckedOut
 		&i.CheckedInBy,
 		&i.CheckedOutBy,
 		&i.Note,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Version,
+	)
+	return i, err
+}
+
+const sumInvoicePaymentsInRange = `-- name: SumInvoicePaymentsInRange :one
+SELECT COALESCE(SUM(amount), 0)::numeric(14,2)
+FROM invoice_payments
+WHERE recorded_at >= $1
+  AND recorded_at < $2
+`
+
+type SumInvoicePaymentsInRangeParams struct {
+	RecordedAt   time.Time `json:"recorded_at"`
+	RecordedAt_2 time.Time `json:"recorded_at_2"`
+}
+
+func (q *Queries) SumInvoicePaymentsInRange(ctx context.Context, arg SumInvoicePaymentsInRangeParams) (decimal.Decimal, error) {
+	row := q.db.QueryRow(ctx, sumInvoicePaymentsInRange, arg.RecordedAt, arg.RecordedAt_2)
+	var column_1 decimal.Decimal
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const updateInvoicePaymentTotals = `-- name: UpdateInvoicePaymentTotals :one
+UPDATE invoices
+SET already_paid_amount = $2,
+    remaining_due_amount = $3,
+    status = $4,
+    paid_at = $5,
+    updated_at = $6,
+    version = version + 1
+WHERE id = $1
+RETURNING id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version
+`
+
+type UpdateInvoicePaymentTotalsParams struct {
+	ID                 uuid.UUID       `json:"id"`
+	AlreadyPaidAmount  decimal.Decimal `json:"already_paid_amount"`
+	RemainingDueAmount decimal.Decimal `json:"remaining_due_amount"`
+	Status             string          `json:"status"`
+	PaidAt             *time.Time      `json:"paid_at"`
+	UpdatedAt          time.Time       `json:"updated_at"`
+}
+
+func (q *Queries) UpdateInvoicePaymentTotals(ctx context.Context, arg UpdateInvoicePaymentTotalsParams) (Invoice, error) {
+	row := q.db.QueryRow(ctx, updateInvoicePaymentTotals,
+		arg.ID,
+		arg.AlreadyPaidAmount,
+		arg.RemainingDueAmount,
+		arg.Status,
+		arg.PaidAt,
+		arg.UpdatedAt,
+	)
+	var i Invoice
+	err := row.Scan(
+		&i.ID,
+		&i.ReferenceCode,
+		&i.BookingID,
+		&i.StayID,
+		&i.CustomerID,
+		&i.Currency,
+		&i.SubtotalAmount,
+		&i.VatAmount,
+		&i.TotalAmount,
+		&i.AlreadyPaidAmount,
+		&i.RemainingDueAmount,
+		&i.Status,
+		&i.IssuedAt,
+		&i.PaidAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Version,

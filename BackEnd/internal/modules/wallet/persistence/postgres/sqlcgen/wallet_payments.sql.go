@@ -892,6 +892,42 @@ func (q *Queries) ListBankReceipts(ctx context.Context, arg ListBankReceiptsPara
 	return items, nil
 }
 
+const listPaymentAllocationsByBookingID = `-- name: ListPaymentAllocationsByBookingID :many
+SELECT id, payment_intent_id, booking_id, wallet_ledger_entry_id, bank_receipt_id, amount, source, settled_at
+FROM payment_allocations
+WHERE booking_id = $1
+ORDER BY settled_at ASC, id ASC
+`
+
+func (q *Queries) ListPaymentAllocationsByBookingID(ctx context.Context, bookingID uuid.UUID) ([]PaymentAllocation, error) {
+	rows, err := q.db.Query(ctx, listPaymentAllocationsByBookingID, bookingID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PaymentAllocation{}
+	for rows.Next() {
+		var i PaymentAllocation
+		if err := rows.Scan(
+			&i.ID,
+			&i.PaymentIntentID,
+			&i.BookingID,
+			&i.WalletLedgerEntryID,
+			&i.BankReceiptID,
+			&i.Amount,
+			&i.Source,
+			&i.SettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPaymentAllocationsByIntentID = `-- name: ListPaymentAllocationsByIntentID :many
 SELECT id, payment_intent_id, booking_id, wallet_ledger_entry_id, bank_receipt_id, amount, source, settled_at
 FROM payment_allocations

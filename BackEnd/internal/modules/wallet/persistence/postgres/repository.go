@@ -351,6 +351,19 @@ func (r *Repository) ListPaymentAllocationsByIntentID(ctx context.Context, inten
 	return res, nil
 }
 
+// ListPaymentAllocationsByBookingID lists all settled online allocations for a booking.
+func (r *Repository) ListPaymentAllocationsByBookingID(ctx context.Context, bookingID uuid.UUID) ([]domain.PaymentAllocation, error) {
+	rows, err := r.queries(ctx).ListPaymentAllocationsByBookingID(ctx, bookingID)
+	if err != nil {
+		return nil, db.MapPgError(err)
+	}
+	res := make([]domain.PaymentAllocation, 0, len(rows))
+	for _, row := range rows {
+		res = append(res, toDomainPaymentAllocation(row))
+	}
+	return res, nil
+}
+
 // GetPaymentIntentByBankReferenceForUpdate locks and returns a payment intent by bank_reference, or (nil, nil) if not found.
 func (r *Repository) GetPaymentIntentByBankReferenceForUpdate(ctx context.Context, bankRef string) (*domain.PaymentIntent, error) {
 	row, err := r.queries(ctx).GetPaymentIntentByBankReferenceForUpdate(ctx, toPGText(bankRef))

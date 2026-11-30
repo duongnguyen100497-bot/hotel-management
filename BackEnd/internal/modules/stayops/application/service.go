@@ -37,12 +37,14 @@ type (
 )
 
 const (
-	EventStayCheckedOut = "stay.checked_out"
+	EventStayCheckedOut         = "stay.checked_out"
+	EventInvoicePaymentRecorded = "invoice.payment_recorded"
 )
 
-// WalletBillingPort defines the cross-module wallet methods consumed by stayops (check-out & counter invoice payment).
+// WalletBillingPort defines the cross-module wallet methods consumed by stayops (check-out, counter invoice payment & detail view).
 type WalletBillingPort interface {
 	GetNetSettledByBooking(ctx context.Context, bookingID uuid.UUID) (decimal.Decimal, error)
+	ListPaymentAllocationsByBooking(ctx context.Context, bookingID uuid.UUID) ([]walletapp.PaymentAllocation, error)
 	DebitForInvoicePayment(
 		ctx context.Context,
 		customerID uuid.UUID,
@@ -59,6 +61,12 @@ type StayReader interface {
 	CountOccupiedStaysAt(ctx context.Context, snapshotAt time.Time) (int, error)
 }
 
+// InvoicePaymentReader exposes counter invoice payment queries for Phase 6 (revenue & returning customer cohort).
+type InvoicePaymentReader interface {
+	ListInvoicePaymentsInRange(ctx context.Context, from, to time.Time) ([]InvoicePayment, error)
+	SumInvoicePaymentsInRange(ctx context.Context, from, to time.Time) (decimal.Decimal, error)
+}
+
 // Repository defines the PostgreSQL persistence contract for the stayops module.
 type Repository interface {
 	InsertStay(ctx context.Context, stay domain.Stay) (domain.Stay, error)
@@ -73,6 +81,15 @@ type Repository interface {
 	InsertInvoice(ctx context.Context, inv domain.Invoice) (domain.Invoice, error)
 	InsertInvoiceLine(ctx context.Context, line domain.InvoiceLine) (domain.InvoiceLine, error)
 	ListInvoiceLinesByInvoiceID(ctx context.Context, invoiceID uuid.UUID) ([]domain.InvoiceLine, error)
+	GetInvoiceByID(ctx context.Context, id uuid.UUID) (domain.Invoice, error)
+	GetInvoiceByIDForUpdate(ctx context.Context, id uuid.UUID) (domain.Invoice, error)
+	UpdateInvoicePaymentTotals(ctx context.Context, id uuid.UUID, alreadyPaid, remainingDue decimal.Decimal, status domain.InvoiceStatus, paidAt *time.Time, now time.Time) (domain.Invoice, error)
+	InsertInvoicePayment(ctx context.Context, p domain.InvoicePayment) (domain.InvoicePayment, error)
+	GetInvoicePaymentByIdempotencyKey(ctx context.Context, key string) (*domain.InvoicePayment, error)
+	ListInvoicePaymentsByInvoiceID(ctx context.Context, invoiceID uuid.UUID) ([]domain.InvoicePayment, error)
+	ListInvoicePaymentsInRange(ctx context.Context, from, to time.Time) ([]domain.InvoicePayment, error)
+	SumInvoicePaymentsInRange(ctx context.Context, from, to time.Time) (decimal.Decimal, error)
+	ListInvoices(ctx context.Context, customerID *uuid.UUID, status string, fromAt, toAt *time.Time, cursor string, limit int) ([]domain.Invoice, *string, error)
 }
 
 // CheckInParams defines inputs for POST /api/v1/bookings/{id}/check-in.
@@ -106,7 +123,10 @@ type Service struct {
 	logger     *slog.Logger
 }
 
-var _ StayReader = (*Service)(nil)
+var (
+	_ StayReader           = (*Service)(nil)
+	_ InvoicePaymentReader = (*Service)(nil)
+)
 
 // NewService constructs a stayops application service.
 func NewService(

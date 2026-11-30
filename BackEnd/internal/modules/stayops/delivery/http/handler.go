@@ -43,6 +43,11 @@ func (h *Handler) RegisterRoutes(api *gin.RouterGroup, authMiddleware gin.Handle
 	secured.POST("/bookings/:id/check-out", rbacapp.RequirePermission(h.authorizer, "stay.check_out"), h.handleCheckOut)
 	secured.POST("/stays/:stayId/services", rbacapp.RequirePermission(h.authorizer, "stay.service.manage"), h.handleAddStayService)
 	secured.GET("/stays/:stayId/services", h.handleListStayServices)
+
+	secured.POST("/invoices/:id/payments", rbacapp.RequirePermission(h.authorizer, "payment.record"), h.handleRecordInvoicePayment)
+	secured.GET("/invoices", rbacapp.RequirePermission(h.authorizer, "invoice.read"), h.handleListInvoices)
+	secured.GET("/invoices/:id", h.handleGetInvoiceDetail)
+	secured.GET("/me/invoices", h.handleListMyInvoices)
 }
 
 type checkInRequest struct {
@@ -232,4 +237,200 @@ func parseDecimalJSON(raw json.RawMessage) (decimal.Decimal, error) {
 		s = strings.TrimSpace(unquoted)
 	}
 	return decimal.NewFromString(s)
+}
+
+type recordInvoicePaymentRequest struct {
+	Method string          `json:"method"`
+	Amount json.RawMessage `json:"amount"`
+	Note   string          `json:"note"`
+}
+
+func (h *Handler) handleRecordInvoicePayment(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	invoiceID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid invoice id", apperror.FieldError{
+			Field:   "id",
+			Message: "must be a valid UUID",
+		}))
+		return
+	}
+
+	var req recordInvoicePaymentRequest
+	if err := platformhttp.DecodeJSON(c, &req); err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	amount, err := parseDecimalJSON(req.Amount)
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid amount", apperror.FieldError{
+			Field:   "amount",
+			Message: "must be a valid positive decimal number",
+		}))
+		return
+	}
+
+	res, err := h.svc.RecordInvoicePayment(c.Request.Context(), actor, stayopsapp.RecordInvoicePaymentParams{
+		InvoiceID:      invoiceID,
+		Method:         stayopsapp.InvoicePaymentMethod(strings.TrimSpace(req.Method)),
+		Amount:         amount,
+		Note:           req.Note,
+		IdempotencyKey: platformhttp.IdempotencyKey(c),
+	})
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	status := http.StatusCreated
+	if res.Replayed {
+		status = http.StatusOK
+	}
+	platformhttp.WriteJSON(c, status, gin.H{"data": res})
+}
+
+func (h *Handler) handleListInvoices(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	customerID, err := parseOptionalUUIDQuery(c, "customerId")
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	fromAt, err := parseOptionalTimeQuery(c, "from")
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	toAt, err := parseOptionalTimeQuery(c, "to")
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	limit, cursor, err := platformhttp.ParseCursorParams(c, 20, 100)
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	page, err := h.svc.ListInvoices(c.Request.Context(), actor, stayopsapp.ListInvoicesFilter{
+		CustomerID: customerID,
+		Status:     strings.TrimSpace(c.Query("status")),
+		FromAt:     fromAt,
+		ToAt:       toAt,
+		Cursor:     cursor,
+		Limit:      limit,
+	})
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, page)
+}
+
+func (h *Handler) handleListMyInvoices(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	fromAt, err := parseOptionalTimeQuery(c, "from")
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	toAt, err := parseOptionalTimeQuery(c, "to")
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	limit, cursor, err := platformhttp.ParseCursorParams(c, 20, 100)
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	page, err := h.svc.ListMyInvoices(c.Request.Context(), actor, stayopsapp.ListInvoicesFilter{
+		Status: strings.TrimSpace(c.Query("status")),
+		FromAt: fromAt,
+		ToAt:   toAt,
+		Cursor: cursor,
+		Limit:  limit,
+	})
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, page)
+}
+
+func (h *Handler) handleGetInvoiceDetail(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	invoiceID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid invoice id", apperror.FieldError{
+			Field:   "id",
+			Message: "must be a valid UUID",
+		}))
+		return
+	}
+
+	detail, err := h.svc.GetInvoiceDetail(c.Request.Context(), actor, invoiceID)
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, gin.H{"data": detail})
+}
+
+func parseOptionalUUIDQuery(c *gin.Context, name string) (*uuid.UUID, error) {
+	raw := strings.TrimSpace(c.Query(name))
+	if raw == "" {
+		return nil, nil
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return nil, apperror.Validation("invalid "+name, apperror.FieldError{
+			Field:   name,
+			Message: "must be a valid UUID",
+		})
+	}
+	return &id, nil
+}
+
+func parseOptionalTimeQuery(c *gin.Context, name string) (*time.Time, error) {
+	raw := strings.TrimSpace(c.Query(name))
+	if raw == "" {
+		return nil, nil
+	}
+	if ts, err := time.Parse(time.RFC3339, raw); err == nil {
+		return &ts, nil
+	}
+	if d, err := time.Parse("2006-01-02", raw); err == nil {
+		if name == "to" {
+			endOfDay := d.Add(24*time.Hour - time.Nanosecond)
+			return &endOfDay, nil
+		}
+		return &d, nil
+	}
+	return nil, apperror.Validation("invalid "+name, apperror.FieldError{
+		Field:   name,
+		Message: "must be RFC3339 or YYYY-MM-DD",
+	})
 }
