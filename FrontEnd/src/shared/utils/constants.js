@@ -5,36 +5,29 @@ export const PAGE_SIZE = 8;
 /* ---------------- Phòng ---------------- */
 export const ROOM_TYPES = ['Standard', 'Superior', 'Deluxe', 'Family', 'Suite'];
 
-export const ROOM_STATUS = {
-  Available: {
+const ROOM_STATUS_META = {
+  available: {
     label: 'Phòng trống',
     badge: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
     card: 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100/70',
     dot: 'bg-emerald-500',
     hex: '#10b981',
   },
-  Occupied: {
+  occupied: {
     label: 'Đang sử dụng',
     badge: 'bg-red-50 text-red-700 ring-red-600/20',
     card: 'border-red-300 bg-red-50 hover:bg-red-100/70',
     dot: 'bg-red-500',
     hex: '#ef4444',
   },
-  Reserved: {
-    label: 'Đã đặt trước',
-    badge: 'bg-amber-50 text-amber-700 ring-amber-600/20',
-    card: 'border-amber-300 bg-amber-50 hover:bg-amber-100/70',
-    dot: 'bg-amber-500',
-    hex: '#f59e0b',
-  },
-  Cleaning: {
+  cleaning: {
     label: 'Đang dọn dẹp',
     badge: 'bg-cyan-50 text-cyan-700 ring-cyan-600/20',
     card: 'border-cyan-300 bg-cyan-50 hover:bg-cyan-100/70',
     dot: 'bg-cyan-500',
     hex: '#06b6d4',
   },
-  Maintenance: {
+  maintenance: {
     label: 'Đang bảo trì',
     badge: 'bg-slate-100 text-slate-600 ring-slate-500/20',
     card: 'border-slate-300 bg-slate-100 hover:bg-slate-200/70',
@@ -42,7 +35,23 @@ export const ROOM_STATUS = {
     hex: '#64748b',
   },
 };
-export const ROOM_STATUS_LIST = Object.keys(ROOM_STATUS);
+
+export const ROOM_STATUS = {
+  ...ROOM_STATUS_META,
+  // Fallback aliases cho các màn hình chưa chuyển hoàn toàn ở Phase I-5/I-6
+  Available: ROOM_STATUS_META.available,
+  Occupied: ROOM_STATUS_META.occupied,
+  Cleaning: ROOM_STATUS_META.cleaning,
+  Maintenance: ROOM_STATUS_META.maintenance,
+  Reserved: {
+    label: 'Đã đặt trước',
+    badge: 'bg-amber-50 text-amber-700 ring-amber-600/20',
+    card: 'border-amber-300 bg-amber-50 hover:bg-amber-100/70',
+    dot: 'bg-amber-500',
+    hex: '#f59e0b',
+  },
+};
+export const ROOM_STATUS_LIST = ['available', 'occupied', 'cleaning', 'maintenance'];
 
 /* ---------------- Đặt phòng ---------------- */
 export const BOOKING_STATUS = {
@@ -81,7 +90,21 @@ export const nationalityLabel = (code) => {
 };
 
 /* ---------------- Dịch vụ ---------------- */
-export const SERVICE_TYPES = ['Giặt ủi', 'Nhà hàng', 'Spa', 'Minibar', 'Đưa đón sân bay', 'Khác'];
+export const SERVICE_CATEGORY_OPTIONS = [
+  { value: 'food_beverage', label: 'Ẩm thực / Minibar' },
+  { value: 'laundry', label: 'Giặt ủi' },
+  { value: 'wellness', label: 'Spa & Chăm sóc sức khỏe' },
+  { value: 'transport', label: 'Đưa đón / Vận chuyển' },
+  { value: 'room_addon', label: 'Tiện ích phòng (Extra Bed...)' },
+  { value: 'other', label: 'Khác' },
+];
+
+export const SERVICE_TYPES = SERVICE_CATEGORY_OPTIONS.map((c) => c.label);
+
+export const serviceCategoryLabel = (category) => {
+  const found = SERVICE_CATEGORY_OPTIONS.find((c) => c.value === category || c.label === category);
+  return found ? found.label : category || 'Khác';
+};
 
 /* ---------------- Hóa đơn ---------------- */
 export const PAYMENT_METHODS = ['Tiền mặt', 'Thẻ tín dụng', 'Chuyển khoản', 'Ví điện tử'];
