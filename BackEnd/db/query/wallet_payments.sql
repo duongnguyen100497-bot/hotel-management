@@ -244,3 +244,35 @@ WHERE (sqlc.narg(status)::varchar IS NULL OR status = sqlc.narg(status))
   )
 ORDER BY received_at DESC, id DESC
 LIMIT sqlc.arg(page_limit);
+
+-- name: SumPaymentAllocationsByBookingID :one
+SELECT COALESCE(SUM(amount), 0)::numeric(14,2) AS total_allocated
+FROM payment_allocations
+WHERE booking_id = $1;
+
+-- name: SumRefundsByBookingID :one
+SELECT COALESCE(SUM(amount), 0)::numeric(14,2) AS total_refunded
+FROM refunds
+WHERE booking_id = $1;
+
+-- name: InsertRefund :one
+INSERT INTO refunds (
+    id,
+    booking_id,
+    customer_id,
+    wallet_ledger_entry_id,
+    amount,
+    reason,
+    trigger_type,
+    idempotency_key,
+    created_by,
+    created_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+)
+RETURNING id, booking_id, customer_id, wallet_ledger_entry_id, amount, reason, trigger_type, idempotency_key, created_by, created_at;
+
+-- name: GetRefundByIdempotencyKey :one
+SELECT id, booking_id, customer_id, wallet_ledger_entry_id, amount, reason, trigger_type, idempotency_key, created_by, created_at
+FROM refunds
+WHERE idempotency_key = $1;

@@ -492,10 +492,16 @@ func (s *Service) OnBookingExpired(ctx context.Context, bookingID uuid.UUID, boo
 }
 
 // OnBookingCancelled implements bookingapp.BookingLifecycleHook inside the booking cancellation transaction.
-// It cancels any awaiting_bank_transfer intent targeting the booking or its group and releases held wallet funds.
-// (Auto-refund for confirmed bookings cancelled before free_cancel_hours is added in T4.6.)
-func (s *Service) OnBookingCancelled(ctx context.Context, bookingID uuid.UUID, bookingGroupID *uuid.UUID, _ uuid.UUID, _ bool) error {
-	return s.cancelActiveIntentsForBookingLocked(ctx, bookingID, bookingGroupID, "booking cancelled")
+// It cancels any awaiting_bank_transfer intent targeting the booking or its group, releases held wallet funds,
+// and automatically refunds 100% of the booking's settled amount to the customer's wallet when isFreeCancelEligible == true.
+func (s *Service) OnBookingCancelled(ctx context.Context, bookingID uuid.UUID, bookingGroupID *uuid.UUID, customerID uuid.UUID, isFreeCancelEligible bool) error {
+	if err := s.cancelActiveIntentsForBookingLocked(ctx, bookingID, bookingGroupID, "booking cancelled"); err != nil {
+		return err
+	}
+	if isFreeCancelEligible {
+		return s.autoRefundFreeCancellationLocked(ctx, bookingID, customerID)
+	}
+	return nil
 }
 
 func (s *Service) cancelActiveIntentsForBookingLocked(ctx context.Context, bookingID uuid.UUID, bookingGroupID *uuid.UUID, note string) error {

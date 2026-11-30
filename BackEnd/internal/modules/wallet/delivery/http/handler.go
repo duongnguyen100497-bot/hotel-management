@@ -48,6 +48,7 @@ func (h *Handler) RegisterRoutes(api *gin.RouterGroup, authMiddleware gin.Handle
 		authed.POST("/payment-intents/:id/cancel", h.handleCancelPaymentIntent)
 		authed.GET("/admin/bank-receipts", h.handleListBankReceipts)
 		authed.POST("/admin/bank-receipts/:id/reconcile", h.handleReconcileBankReceipt)
+		authed.POST("/refunds", h.handleCreateRefund)
 	}
 }
 
@@ -434,6 +435,61 @@ func (h *Handler) handleReconcileBankReceipt(c *gin.Context) {
 		return
 	}
 	platformhttp.WriteJSON(c, http.StatusOK, res)
+}
+
+type createRefundRequest struct {
+	BookingID string `json:"bookingId"`
+	Amount    string `json:"amount"`
+	Reason    string `json:"reason"`
+}
+
+func (h *Handler) handleCreateRefund(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	var req createRefundRequest
+	if err := platformhttp.DecodeJSON(c, &req); err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	bookingID, err := uuid.Parse(strings.TrimSpace(req.BookingID))
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid bookingId", apperror.FieldError{
+			Field:   "bookingId",
+			Message: "must be a valid UUID",
+		}))
+		return
+	}
+
+	amount, err := money.Parse(req.Amount)
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid amount", apperror.FieldError{
+			Field:   "amount",
+			Message: err.Error(),
+		}))
+		return
+	}
+
+	res, err := h.service.CreateRefund(c.Request.Context(), actor, walletapp.CreateRefundParams{
+		BookingID:      bookingID,
+		Amount:         amount,
+		Reason:         req.Reason,
+		IdempotencyKey: platformhttp.IdempotencyKey(c),
+	})
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	status := http.StatusCreated
+	if res.Replayed {
+		status = http.StatusOK
+	}
+	platformhttp.WriteJSON(c, status, res)
 }
 
 func parseOptionalUUIDQuery(c *gin.Context, param string) (*uuid.UUID, error) {

@@ -488,6 +488,72 @@ func (r *Repository) ListBankReceipts(ctx context.Context, status string, fromAt
 	return items, nextCursor, nil
 }
 
+// SumPaymentAllocationsByBookingID sums all settled payment allocations for a booking.
+func (r *Repository) SumPaymentAllocationsByBookingID(ctx context.Context, bookingID uuid.UUID) (decimal.Decimal, error) {
+	sum, err := r.queries(ctx).SumPaymentAllocationsByBookingID(ctx, bookingID)
+	if err != nil {
+		return decimal.Zero, db.MapPgError(err)
+	}
+	return sum, nil
+}
+
+// SumRefundsByBookingID sums all prior refunds for a booking.
+func (r *Repository) SumRefundsByBookingID(ctx context.Context, bookingID uuid.UUID) (decimal.Decimal, error) {
+	sum, err := r.queries(ctx).SumRefundsByBookingID(ctx, bookingID)
+	if err != nil {
+		return decimal.Zero, db.MapPgError(err)
+	}
+	return sum, nil
+}
+
+// InsertRefund inserts a new refund record.
+func (r *Repository) InsertRefund(ctx context.Context, refund domain.Refund) (domain.Refund, error) {
+	row, err := r.queries(ctx).InsertRefund(ctx, sqlcgen.InsertRefundParams{
+		ID:                  refund.ID,
+		BookingID:           refund.BookingID,
+		CustomerID:          refund.CustomerID,
+		WalletLedgerEntryID: refund.WalletLedgerEntryID,
+		Amount:              refund.Amount,
+		Reason:              refund.Reason,
+		TriggerType:         string(refund.TriggerType),
+		IdempotencyKey:      refund.IdempotencyKey,
+		CreatedBy:           refund.CreatedBy,
+		CreatedAt:           refund.CreatedAt,
+	})
+	if err != nil {
+		return domain.Refund{}, db.MapPgError(err)
+	}
+	return toDomainRefund(row), nil
+}
+
+// GetRefundByIdempotencyKey looks up a refund by idempotency_key, returning (nil, nil) if not found.
+func (r *Repository) GetRefundByIdempotencyKey(ctx context.Context, key string) (*domain.Refund, error) {
+	row, err := r.queries(ctx).GetRefundByIdempotencyKey(ctx, key)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, db.MapPgError(err)
+	}
+	ref := toDomainRefund(row)
+	return &ref, nil
+}
+
+func toDomainRefund(row sqlcgen.Refund) domain.Refund {
+	return domain.Refund{
+		ID:                  row.ID,
+		BookingID:           row.BookingID,
+		CustomerID:          row.CustomerID,
+		WalletLedgerEntryID: row.WalletLedgerEntryID,
+		Amount:              row.Amount,
+		Reason:              row.Reason,
+		TriggerType:         domain.RefundTriggerType(row.TriggerType),
+		IdempotencyKey:      row.IdempotencyKey,
+		CreatedBy:           row.CreatedBy,
+		CreatedAt:           row.CreatedAt,
+	}
+}
+
 func toDomainBankReceipt(row sqlcgen.BankReceipt) domain.BankReceipt {
 	return domain.BankReceipt{
 		ID:                     row.ID,

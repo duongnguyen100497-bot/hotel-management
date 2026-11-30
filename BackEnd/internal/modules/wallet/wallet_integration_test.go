@@ -955,3 +955,156 @@ func TestAdminBankReceiptListAndManualReconcile(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(750000)))
 }
+
+func TestRefundsAndAutoFreeCancellationHook(t *testing.T) {
+	env := setupWalletTestEnv(t)
+	ctx := context.Background()
+
+	// Seed hotel_settings is already present from migration 000005 (free_cancel_hours = 48, check_in_time = 14:00, Asia/Ho_Chi_Minh).
+	// Fixed clock starts at 2026-06-01T10:00:00Z (17:00+07), while seedPendingBooking uses check_in = 2026-06-10 (> 72h away).
+	aliceUID, aliceCID := env.seedUserAndCustomer(t, "Alice", "alice-ref@example.com", true)
+	accUID := env.seedStaff(t, "Accountant", "acc-ref@hotel.local", "wallet.deposit", "payment.record", "payment.refund")
+	env.principals["alice"] = auth.Principal{UserID: aliceUID, Kind: "customer"}
+	env.principals["acc"] = auth.Principal{UserID: accUID, Kind: "staff"}
+
+	// Fund Alice with 5,000,000 VND.
+	_, err := env.walletSvc.ManualDeposit(ctx, env.principals["acc"], walletapp.ManualDepositParams{
+		CustomerID:     aliceCID,
+		Amount:         decimal.NewFromInt(5000000),
+		Note:           "funding for refund tests",
+		IdempotencyKey: "ref-fund-1",
+	})
+	require.NoError(t, err)
+
+	// 1. Single confirmed booking (1,000,000 VND) cancelled >= 48h before check-in -> auto 100% refund.
+	bkFree := env.seedPendingBooking(t, aliceCID, nil, decimal.NewFromInt(1000000))
+	_, err = env.walletSvc.CreatePaymentIntent(ctx, env.principals["alice"], walletapp.CreatePaymentIntentParams{
+		BookingID:      &bkFree,
+		WalletAmount:   decimal.NewFromInt(1000000),
+		IdempotencyKey: "pi-ref-free-1",
+	})
+	require.NoError(t, err)
+
+	w, _ := env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(4000000)))
+
+	// Verify GetNetSettledByBooking returns 1,000,000 before cancellation.
+	netBefore, err := env.walletSvc.GetNetSettledByBooking(ctx, bkFree)
+	require.NoError(t, err)
+	require.True(t, netBefore.Equal(decimal.NewFromInt(1000000)))
+
+	// Cancel bkFree (9 days before check-in -> free cancel eligible).
+	cancelledBk, err := env.bookingSvc.CancelBooking(ctx, env.principals["alice"], bookingapp.CancelBookingParams{
+		BookingID: bkFree,
+		Reason:    "trip postponed",
+	})
+	require.NoError(t, err)
+	require.Equal(t, bookingapp.BookingStatus("cancelled"), cancelledBk.Status)
+
+	// Wallet automatically refunded 1,000,000 -> back to 5,000,000; net settled is now 0.
+	w, _ = env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(5000000)))
+	netAfter, err := env.walletSvc.GetNetSettledByBooking(ctx, bkFree)
+	require.NoError(t, err)
+	require.True(t, netAfter.Equal(decimal.Zero))
+
+	// 2. Group booking 3 rooms paid together (3 x 1,000,000 = 3,000,000 VND) -> cancel room 1 before 48h
+	// -> refunds EXACTLY 1,000,000 VND, rooms 2 & 3 stay confirmed.
+	groupID := uuid.New()
+	_, err = env.pool.Exec(ctx, `
+		INSERT INTO booking_groups (id, reference_code, customer_id, status, idempotency_key)
+		VALUES ($1, 'GRP-REF01', $2, 'pending', 'grp-ref-1')
+	`, groupID, aliceCID)
+	require.NoError(t, err)
+	gc1 := env.seedPendingBooking(t, aliceCID, &groupID, decimal.NewFromInt(1000000))
+	gc2 := env.seedPendingBooking(t, aliceCID, &groupID, decimal.NewFromInt(1000000))
+	gc3 := env.seedPendingBooking(t, aliceCID, &groupID, decimal.NewFromInt(1000000))
+
+	_, err = env.walletSvc.CreatePaymentIntent(ctx, env.principals["alice"], walletapp.CreatePaymentIntentParams{
+		BookingGroupID: &groupID,
+		WalletAmount:   decimal.NewFromInt(3000000),
+		IdempotencyKey: "pi-ref-grp-1",
+	})
+	require.NoError(t, err)
+
+	w, _ = env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(2000000)))
+
+	// Cancel only room 1 -> refunds 1,000,000 -> wallet = 3,000,000.
+	_, err = env.bookingSvc.CancelBooking(ctx, env.principals["alice"], bookingapp.CancelBookingParams{
+		BookingID: gc1,
+		Reason:    "one guest dropped out",
+	})
+	require.NoError(t, err)
+
+	w, _ = env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(3000000)))
+	b2, _ := env.bookingSvc.GetBookingByID(ctx, gc2)
+	b3, _ := env.bookingSvc.GetBookingByID(ctx, gc3)
+	require.Equal(t, bookingapp.BookingStatus("confirmed"), b2.Status)
+	require.Equal(t, bookingapp.BookingStatus("confirmed"), b3.Status)
+
+	// 3. Single confirmed booking cancelled < 48h before check-in (12h before) -> NO auto-refund;
+	// staff refunds 50% (500,000) -> 201; staff attempts another 60% (600,000) -> 409 refund_exceeds_settled.
+	bkLate := env.seedPendingBooking(t, aliceCID, nil, decimal.NewFromInt(1000000))
+	_, err = env.walletSvc.CreatePaymentIntent(ctx, env.principals["alice"], walletapp.CreatePaymentIntentParams{
+		BookingID:      &bkLate,
+		WalletAmount:   decimal.NewFromInt(1000000),
+		IdempotencyKey: "pi-ref-late-1",
+	})
+	require.NoError(t, err)
+	// Wallet is now 2,000,000.
+
+	// Advance clock to 2026-06-10T02:00:00+07 (12h before 14:00+07 check-in).
+	env.clk.Set(time.Date(2026, 6, 9, 19, 0, 0, 0, time.UTC))
+
+	_, err = env.bookingSvc.CancelBooking(ctx, env.principals["alice"], bookingapp.CancelBookingParams{
+		BookingID: bkLate,
+		Reason:    "last minute cancel",
+	})
+	require.NoError(t, err)
+
+	// No auto-refund occurred -> balance remains 2,000,000.
+	w, _ = env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(2000000)))
+
+	// Staff manually refunds 50% (500,000 VND) via POST /api/v1/refunds -> 201.
+	refBody50 := fmt.Sprintf(`{"bookingId":"%s","amount":"500000.00","reason":"manager goodwill 50%%"}`, bkLate)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/refunds", bytes.NewBufferString(refBody50))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Auth", "acc")
+	req.Header.Set("Idempotency-Key", "staff-ref-50")
+	rec := httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+
+	var ref50Res walletapp.RefundResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &ref50Res))
+	require.Equal(t, domain.RefundTriggerStaffManual, ref50Res.Refund.TriggerType)
+	require.True(t, ref50Res.Wallet.AvailableBalance.Equal(decimal.NewFromInt(2500000)))
+
+	// Staff attempts to refund 60% (600,000 VND) -> exceeds remaining 500,000 -> 409 refund_exceeds_settled.
+	refBody60 := fmt.Sprintf(`{"bookingId":"%s","amount":"600000.00","reason":"over-refund attempt"}`, bkLate)
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/refunds", bytes.NewBufferString(refBody60))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Auth", "acc")
+	req.Header.Set("Idempotency-Key", "staff-ref-60")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusConflict, rec.Code)
+
+	var envErr platformhttp.ErrorEnvelope
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &envErr))
+	require.Equal(t, apperror.CodeRefundExceedsSettled, envErr.Error.Code)
+
+	// Balance stays 2,500,000.
+	w, _ = env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(2500000)))
+
+	// 4. Phase 5 handoff port: DebitForInvoicePayment deducts 200,000 cleanly and is idempotent.
+	invID := uuid.New()
+	wDeb, entryDeb, err := env.walletSvc.DebitForInvoicePayment(ctx, aliceCID, invID, decimal.NewFromInt(200000), &accUID, "inv-pay-1", "checkout balance")
+	require.NoError(t, err)
+	require.True(t, wDeb.AvailableBalance.Equal(decimal.NewFromInt(2300000)))
+	require.Equal(t, domain.LedgerEntryInvoicePayment, entryDeb.EntryType)
+}

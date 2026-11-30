@@ -1985,6 +1985,30 @@ paths:
         "409":
           description: Receipt already matched/reconciled
 
+  /api/v1/refunds:
+    post:
+      summary: Refund settled booking amount into customer wallet (`payment.refund`, requires Idempotency-Key)
+      operationId: createBookingRefund
+      tags:
+        - Payments
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        "201":
+          description: Refund credited to customer wallet
+        "200":
+          description: Idempotent replay of existing refund
+        "403":
+          description: Forbidden
+        "409":
+          description: Refund exceeds refundable settled amount (`refund_exceeds_settled`)
+
 components:
   securitySchemes:
     BearerAuth:

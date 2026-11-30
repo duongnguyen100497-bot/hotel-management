@@ -309,6 +309,30 @@ func (q *Queries) GetPaymentIntentByIDForUpdate(ctx context.Context, id uuid.UUI
 	return i, err
 }
 
+const getRefundByIdempotencyKey = `-- name: GetRefundByIdempotencyKey :one
+SELECT id, booking_id, customer_id, wallet_ledger_entry_id, amount, reason, trigger_type, idempotency_key, created_by, created_at
+FROM refunds
+WHERE idempotency_key = $1
+`
+
+func (q *Queries) GetRefundByIdempotencyKey(ctx context.Context, idempotencyKey string) (Refund, error) {
+	row := q.db.QueryRow(ctx, getRefundByIdempotencyKey, idempotencyKey)
+	var i Refund
+	err := row.Scan(
+		&i.ID,
+		&i.BookingID,
+		&i.CustomerID,
+		&i.WalletLedgerEntryID,
+		&i.Amount,
+		&i.Reason,
+		&i.TriggerType,
+		&i.IdempotencyKey,
+		&i.CreatedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getWalletByCustomerID = `-- name: GetWalletByCustomerID :one
 SELECT id, customer_id, available_balance, held_balance, currency, created_at, updated_at, version
 FROM wallets
@@ -619,6 +643,66 @@ func (q *Queries) InsertPaymentIntent(ctx context.Context, arg InsertPaymentInte
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Version,
+	)
+	return i, err
+}
+
+const insertRefund = `-- name: InsertRefund :one
+INSERT INTO refunds (
+    id,
+    booking_id,
+    customer_id,
+    wallet_ledger_entry_id,
+    amount,
+    reason,
+    trigger_type,
+    idempotency_key,
+    created_by,
+    created_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+)
+RETURNING id, booking_id, customer_id, wallet_ledger_entry_id, amount, reason, trigger_type, idempotency_key, created_by, created_at
+`
+
+type InsertRefundParams struct {
+	ID                  uuid.UUID       `json:"id"`
+	BookingID           uuid.UUID       `json:"booking_id"`
+	CustomerID          uuid.UUID       `json:"customer_id"`
+	WalletLedgerEntryID uuid.UUID       `json:"wallet_ledger_entry_id"`
+	Amount              decimal.Decimal `json:"amount"`
+	Reason              string          `json:"reason"`
+	TriggerType         string          `json:"trigger_type"`
+	IdempotencyKey      string          `json:"idempotency_key"`
+	CreatedBy           *uuid.UUID      `json:"created_by"`
+	CreatedAt           time.Time       `json:"created_at"`
+}
+
+func (q *Queries) InsertRefund(ctx context.Context, arg InsertRefundParams) (Refund, error) {
+	row := q.db.QueryRow(ctx, insertRefund,
+		arg.ID,
+		arg.BookingID,
+		arg.CustomerID,
+		arg.WalletLedgerEntryID,
+		arg.Amount,
+		arg.Reason,
+		arg.TriggerType,
+		arg.IdempotencyKey,
+		arg.CreatedBy,
+		arg.CreatedAt,
+	)
+	var i Refund
+	err := row.Scan(
+		&i.ID,
+		&i.BookingID,
+		&i.CustomerID,
+		&i.WalletLedgerEntryID,
+		&i.Amount,
+		&i.Reason,
+		&i.TriggerType,
+		&i.IdempotencyKey,
+		&i.CreatedBy,
+		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -957,6 +1041,32 @@ func (q *Queries) ReconcileBankReceipt(ctx context.Context, arg ReconcileBankRec
 		&i.ReconcileNote,
 	)
 	return i, err
+}
+
+const sumPaymentAllocationsByBookingID = `-- name: SumPaymentAllocationsByBookingID :one
+SELECT COALESCE(SUM(amount), 0)::numeric(14,2) AS total_allocated
+FROM payment_allocations
+WHERE booking_id = $1
+`
+
+func (q *Queries) SumPaymentAllocationsByBookingID(ctx context.Context, bookingID uuid.UUID) (decimal.Decimal, error) {
+	row := q.db.QueryRow(ctx, sumPaymentAllocationsByBookingID, bookingID)
+	var total_allocated decimal.Decimal
+	err := row.Scan(&total_allocated)
+	return total_allocated, err
+}
+
+const sumRefundsByBookingID = `-- name: SumRefundsByBookingID :one
+SELECT COALESCE(SUM(amount), 0)::numeric(14,2) AS total_refunded
+FROM refunds
+WHERE booking_id = $1
+`
+
+func (q *Queries) SumRefundsByBookingID(ctx context.Context, bookingID uuid.UUID) (decimal.Decimal, error) {
+	row := q.db.QueryRow(ctx, sumRefundsByBookingID, bookingID)
+	var total_refunded decimal.Decimal
+	err := row.Scan(&total_refunded)
+	return total_refunded, err
 }
 
 const updateBankReceiptOutcome = `-- name: UpdateBankReceiptOutcome :one

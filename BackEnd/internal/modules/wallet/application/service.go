@@ -76,6 +76,11 @@ type Repository interface {
 	GetBankReceiptByIDForUpdate(ctx context.Context, id uuid.UUID) (domain.BankReceipt, error)
 	ReconcileBankReceipt(ctx context.Context, id uuid.UUID, creditedCustomerID *uuid.UUID, reconciledBy uuid.UUID, reconciledAt time.Time, note string) (domain.BankReceipt, error)
 	ListBankReceipts(ctx context.Context, status string, fromAt, toAt *time.Time, cursor string, limit int) ([]domain.BankReceipt, *string, error)
+
+	SumPaymentAllocationsByBookingID(ctx context.Context, bookingID uuid.UUID) (decimal.Decimal, error)
+	SumRefundsByBookingID(ctx context.Context, bookingID uuid.UUID) (decimal.Decimal, error)
+	InsertRefund(ctx context.Context, refund domain.Refund) (domain.Refund, error)
+	GetRefundByIdempotencyKey(ctx context.Context, key string) (*domain.Refund, error)
 }
 
 // SePayConfig holds SePay incoming webhook verification and receiving account settings.
