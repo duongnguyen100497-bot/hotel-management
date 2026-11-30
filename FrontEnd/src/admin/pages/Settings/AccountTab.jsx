@@ -50,8 +50,8 @@ export default function AccountTab() {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Input label="Họ và tên" name="name" value={values.name} onChange={handleChange} error={errors.name} required />
-        <Input label="Email" name="email" type="email" value={values.email} onChange={handleChange} error={errors.email} required />
-        <Input label="Tên đăng nhập" value={user.username} disabled readOnly hint="Không thể thay đổi" />
+        <Input label="Email đăng nhập" name="email" type="email" value={values.email} disabled readOnly hint="Email đăng nhập không thể thay đổi" />
+        <Input label="Mã nhân viên / Tài khoản" value={user.username} disabled readOnly hint="Không thể thay đổi" />
         <Input label="Vai trò" value={ROLES[user.role] || user.role} disabled readOnly hint="Do quản trị viên phân quyền" />
       </div>
 

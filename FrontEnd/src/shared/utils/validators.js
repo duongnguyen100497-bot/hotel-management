@@ -23,4 +23,13 @@ export const positiveNumber = (v, label = 'Giá trị') =>
 export const nonNegativeNumber = (v, label = 'Giá trị') =>
   isEmpty(v) || (Number.isFinite(Number(v)) && Number(v) >= 0) ? '' : `${label} không được âm`;
 
+// Khớp chính sách mật khẩu Backend: tối thiểu 8 ký tự, gồm ít nhất 1 chữ cái và 1 chữ số.
+export const isStrongPassword = (v, label = 'Mật khẩu') => {
+  if (isEmpty(v)) return '';
+  const s = String(v);
+  if (s.length < 8) return `${label} tối thiểu 8 ký tự`;
+  if (!/[A-Za-z]/.test(s) || !/\d/.test(s)) return `${label} cần có ít nhất 1 chữ cái và 1 chữ số`;
+  return '';
+};
+
 export const firstError = (...errors) => errors.find(Boolean) || '';

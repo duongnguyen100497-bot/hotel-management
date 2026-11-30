@@ -3,11 +3,13 @@ import { ShieldAlert } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext.jsx';
 import { ROUTES } from './paths.js';
 import { MODULES } from '../utils/permissions.js';
+import { LoadingState } from '../components/common/StateViews.jsx';
 
 // Yêu cầu đăng nhập.
 export function RequireAuth() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, initializing } = useAuth();
   const location = useLocation();
+  if (initializing) return <LoadingState message="Đang khôi phục phiên đăng nhập..." />;
   if (!isAuthenticated) return <Navigate to={ROUTES.LOGIN} replace state={{ from: location.pathname }} />;
   return <Outlet />;
 }

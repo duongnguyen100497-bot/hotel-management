@@ -6,6 +6,8 @@ import MainLayout from '../components/layout/MainLayout.jsx';
 import { LoadingState } from '../components/common/StateViews.jsx';
 
 const Login = lazy(() => import('../pages/Login/index.jsx'));
+const ActivateAccount = lazy(() => import('../pages/ActivateAccount/index.jsx'));
+const ResetPassword = lazy(() => import('../pages/ResetPassword/index.jsx'));
 const Dashboard = lazy(() => import('../pages/Dashboard/index.jsx'));
 const Rooms = lazy(() => import('../pages/Rooms/index.jsx'));
 const Bookings = lazy(() => import('../pages/Bookings/index.jsx'));
@@ -25,6 +27,8 @@ export default function AdminRoutes() {
     <Suspense fallback={<LoadingState />}>
       <Routes>
         <Route path={ROUTES.LOGIN} element={<Login />} />
+        <Route path={ROUTES.ACTIVATE} element={<ActivateAccount />} />
+        <Route path={ROUTES.RESET_PASSWORD} element={<ResetPassword />} />
 
         <Route element={<RequireAuth />}>
           <Route element={<MainLayout />}>

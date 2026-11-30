@@ -6,6 +6,8 @@ const admin = (path) => `${ADMIN_BASE}${path}`;
 
 export const ROUTES = {
   LOGIN: admin('/login'),
+  ACTIVATE: admin('/activate'),
+  RESET_PASSWORD: admin('/reset-password'),
   DASHBOARD: admin('/dashboard'),
   ROOMS: admin('/rooms'),
   BOOKINGS: admin('/bookings'),

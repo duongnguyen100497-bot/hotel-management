@@ -13,10 +13,10 @@ import { ROUTES } from '../../routes/paths.js';
 import { firstError, isEmail, minLength, required } from '../../../shared/utils/validators.js';
 
 const DEMO_ACCOUNTS = [
-  { label: 'Quản trị viên', username: 'admin', password: 'admin123' },
-  { label: 'Quản lý', username: 'manager', password: 'manager123' },
-  { label: 'Lễ tân', username: 'letan', password: 'letan123' },
-  { label: 'Kế toán', username: 'ketoan', password: 'ketoan123' },
+  { label: 'Quản trị viên', email: 'admin@hotel.local', password: 'AdminPass123!' },
+  { label: 'Quản lý', email: 'manager@hotel.local', password: 'DemoUser123!' },
+  { label: 'Lễ tân', email: 'receptionist@hotel.local', password: 'DemoUser123!' },
+  { label: 'Kế toán', email: 'accountant@hotel.local', password: 'DemoUser123!' },
 ];
 
 const FEATURES = [
@@ -26,7 +26,7 @@ const FEATURES = [
 ];
 
 const validateLogin = (v) => ({
-  username: required(v.username, 'Tên đăng nhập / Email'),
+  email: firstError(required(v.email, 'Email'), isEmail(v.email)),
   password: firstError(required(v.password, 'Mật khẩu'), minLength(v.password, 6, 'Mật khẩu')),
 });
 
@@ -99,17 +99,17 @@ export default function Login() {
   const [forgotOpen, setForgotOpen] = useState(false);
 
   const { values, errors, setValues, handleChange, handleSubmit } = useForm(
-    { username: '', password: '' },
+    { email: '', password: '' },
     validateLogin,
   );
 
   if (isAuthenticated) return <Navigate to={location.state?.from || ROUTES.DASHBOARD} replace />;
 
-  const submit = async ({ username, password }) => {
+  const submit = async ({ email, password }) => {
     setSubmitting(true);
     setServerError('');
     try {
-      await login(username, password, remember);
+      await login(email, password, remember);
       navigate(location.state?.from || ROUTES.DASHBOARD, { replace: true });
     } catch (e) {
       setServerError(e.message);
@@ -164,13 +164,14 @@ export default function Login() {
           <form onSubmit={handleSubmit(submit)} noValidate className="mt-6 space-y-4">
             <div className="relative">
               <Input
-                label="Email / Tên đăng nhập"
-                name="username"
-                autoComplete="username"
-                placeholder="admin"
-                value={values.username}
+                label="Email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                placeholder="admin@hotel.local"
+                value={values.email}
                 onChange={handleChange}
-                error={errors.username}
+                error={errors.email}
                 className="[&_input]:pl-9"
                 required
               />
@@ -227,15 +228,13 @@ export default function Login() {
             <div className="mt-2 grid grid-cols-2 gap-2">
               {DEMO_ACCOUNTS.map((a) => (
                 <button
-                  key={a.username}
+                  key={a.email}
                   type="button"
-                  onClick={() => setValues({ username: a.username, password: a.password })}
+                  onClick={() => setValues({ email: a.email, password: a.password })}
                   className="rounded-lg border border-sky-100 bg-white px-3 py-2 text-left text-xs transition-colors hover:border-navy-300 hover:bg-sky-50"
                 >
                   <span className="block font-semibold text-navy-800">{a.label}</span>
-                  <span className="text-slate-500">
-                    {a.username} / {a.password}
-                  </span>
+                  <span className="block truncate text-slate-500">{a.email}</span>
                 </button>
               ))}
             </div>

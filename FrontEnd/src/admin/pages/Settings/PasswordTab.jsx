@@ -5,7 +5,7 @@ import useForm from '../../hooks/useForm.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { useToast } from '../../../shared/contexts/ToastContext.jsx';
 import authService from '../../services/authService.js';
-import { firstError, minLength, required } from '../../../shared/utils/validators.js';
+import { firstError, isStrongPassword, required } from '../../../shared/utils/validators.js';
 
 const EMPTY = { current: '', next: '', confirm: '' };
 
@@ -13,7 +13,7 @@ const validate = (v) => ({
   current: required(v.current, 'Mật khẩu hiện tại'),
   next: firstError(
     required(v.next, 'Mật khẩu mới'),
-    minLength(v.next, 6, 'Mật khẩu mới'),
+    isStrongPassword(v.next, 'Mật khẩu mới'),
     v.next && v.next === v.current ? 'Mật khẩu mới phải khác mật khẩu hiện tại' : '',
   ),
   confirm: firstError(
@@ -48,7 +48,7 @@ export default function PasswordTab() {
   return (
     <form onSubmit={handleSubmit(submit)} noValidate className="card max-w-xl p-5 sm:p-6">
       <h2 className="text-base font-semibold">Đổi mật khẩu</h2>
-      <p className="mb-5 text-sm text-slate-500">Mật khẩu mới cần tối thiểu 6 ký tự.</p>
+      <p className="mb-5 text-sm text-slate-500">Mật khẩu mới cần tối thiểu 8 ký tự, gồm ít nhất 1 chữ cái và 1 chữ số.</p>
 
       <div className="space-y-4">
         <Input label="Mật khẩu hiện tại" name="current" type={type} value={values.current} onChange={handleChange} error={errors.current} autoComplete="current-password" required />

@@ -6,15 +6,18 @@ import { FormAlert, TextField } from '../components/FormControls.jsx';
 import Modal from '../components/Modal.jsx';
 import { useCustomerAuth } from '../contexts/CustomerAuthContext.jsx';
 import { useSettings } from '../../shared/contexts/SettingsContext.jsx';
+import { useToast } from '../../shared/contexts/ToastContext.jsx';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
 import { safeReturnPath } from '../routes/RequireCustomerAuth.jsx';
 import { CUSTOMER_ROUTES } from '../routes/paths.js';
-import { DEMO_ACCOUNT, validateLogin } from '../services/customerAuthService.js';
+import customerAuthService, { DEMO_ACCOUNT, validateLogin } from '../services/customerAuthService.js';
+import { firstError, isEmail, required } from '../../shared/utils/validators.js';
 
 export default function Login() {
   useDocumentTitle('Đăng nhập');
   const { login, isAuthenticated } = useCustomerAuth();
   const { hotel } = useSettings();
+  const toast = useToast();
   const navigate = useNavigate();
   const location = useLocation();
   const target = safeReturnPath(location.state?.from);
@@ -23,7 +26,11 @@ export default function Login() {
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [loading, setLoading] = useState(false);
+
   const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotError, setForgotError] = useState('');
+  const [forgotSending, setForgotSending] = useState(false);
 
   if (isAuthenticated && !loading) return <Navigate to={target} replace />;
 
@@ -47,6 +54,32 @@ export default function Login() {
       if (err.fields) setErrors(err.fields);
       else setFormError(err.message || 'Không thể đăng nhập. Vui lòng thử lại.');
       setLoading(false);
+    }
+  };
+
+  const closeForgot = () => {
+    setForgotOpen(false);
+    setForgotEmail('');
+    setForgotError('');
+  };
+
+  const submitForgot = async (e) => {
+    e.preventDefault();
+    const err = firstError(required(forgotEmail, 'Email'), isEmail(forgotEmail));
+    if (err) {
+      setForgotError(err);
+      return;
+    }
+    setForgotSending(true);
+    setForgotError('');
+    try {
+      await customerAuthService.requestPasswordReset(forgotEmail);
+      toast.success('Nếu email tồn tại, hướng dẫn đặt lại mật khẩu đã được gửi vào hộp thư của bạn.');
+      closeForgot();
+    } catch (errObj) {
+      setForgotError(errObj.message || 'Không thể gửi yêu cầu. Vui lòng thử lại.');
+    } finally {
+      setForgotSending(false);
     }
   };
 
@@ -79,12 +112,39 @@ export default function Login() {
         </p>
       </div>
 
-      <Modal open={forgotOpen} onClose={() => setForgotOpen(false)} title="Quên mật khẩu" size="sm" footer={<button type="button" className="c-btn-primary" onClick={() => setForgotOpen(false)}>Đã hiểu</button>}>
-        <p className="text-sm leading-relaxed text-slate-600">
-          Chức năng đặt lại mật khẩu qua email cần máy chủ gửi thư, hiện chưa được kết nối. Vui lòng liên hệ khách sạn để được hỗ trợ:
-        </p>
-        <p className="mt-3 text-sm font-semibold text-brand">Hotline {hotel.phone}</p>
-        <p className="text-sm text-slate-600">{hotel.email}</p>
+      <Modal
+        open={forgotOpen}
+        onClose={forgotSending ? undefined : closeForgot}
+        title="Quên mật khẩu"
+        size="sm"
+        footer={
+          <div className="flex justify-end gap-2">
+            <button type="button" className="c-btn-secondary" onClick={closeForgot} disabled={forgotSending}>
+              Hủy bỏ
+            </button>
+            <button type="submit" form="customer-forgot-form" className="c-btn-primary" disabled={forgotSending}>
+              {forgotSending && <Loader2 size={16} className="animate-spin" />} Gửi yêu cầu
+            </button>
+          </div>
+        }
+      >
+        <form id="customer-forgot-form" onSubmit={submitForgot} noValidate className="space-y-3">
+          <p className="text-sm leading-relaxed text-slate-600">
+            Nhập email tài khoản của bạn để nhận liên kết đặt lại mật khẩu (hiệu lực 30 phút).
+          </p>
+          <TextField
+            label="Email"
+            type="email"
+            placeholder="ten@email.com"
+            value={forgotEmail}
+            onChange={(e) => {
+              setForgotEmail(e.target.value);
+              setForgotError('');
+            }}
+            error={forgotError}
+            required
+          />
+        </form>
       </Modal>
     </AuthShell>
   );
