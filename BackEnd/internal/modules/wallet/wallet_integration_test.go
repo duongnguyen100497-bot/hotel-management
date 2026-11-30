@@ -1,0 +1,426 @@
+package wallet_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/shopspring/decimal"
+	"github.com/stretchr/testify/require"
+	auditapp "github.com/trandinh0506/hotel-management/backend/internal/modules/audit/application"
+	auditpg "github.com/trandinh0506/hotel-management/backend/internal/modules/audit/persistence/postgres"
+	bookingapp "github.com/trandinh0506/hotel-management/backend/internal/modules/booking/application"
+	bookingpg "github.com/trandinh0506/hotel-management/backend/internal/modules/booking/persistence/postgres"
+	peopleapp "github.com/trandinh0506/hotel-management/backend/internal/modules/people/application"
+	peoplepg "github.com/trandinh0506/hotel-management/backend/internal/modules/people/persistence/postgres"
+	pricingapp "github.com/trandinh0506/hotel-management/backend/internal/modules/pricing/application"
+	pricingpg "github.com/trandinh0506/hotel-management/backend/internal/modules/pricing/persistence/postgres"
+	propertyapp "github.com/trandinh0506/hotel-management/backend/internal/modules/property/application"
+	propertypg "github.com/trandinh0506/hotel-management/backend/internal/modules/property/persistence/postgres"
+	rbacapp "github.com/trandinh0506/hotel-management/backend/internal/modules/rbac/application"
+	walletapp "github.com/trandinh0506/hotel-management/backend/internal/modules/wallet/application"
+	wallethttp "github.com/trandinh0506/hotel-management/backend/internal/modules/wallet/delivery/http"
+	"github.com/trandinh0506/hotel-management/backend/internal/modules/wallet/domain"
+	walletpg "github.com/trandinh0506/hotel-management/backend/internal/modules/wallet/persistence/postgres"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/apperror"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/auth"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/clock"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/db"
+	platformhttp "github.com/trandinh0506/hotel-management/backend/internal/platform/http"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/id"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/testutil"
+)
+
+type stubAuthorizer struct {
+	allowed map[uuid.UUID]map[string]bool
+}
+
+func newStubAuthorizer() *stubAuthorizer {
+	return &stubAuthorizer{allowed: make(map[uuid.UUID]map[string]bool)}
+}
+
+func (a *stubAuthorizer) grant(userID uuid.UUID, perms ...string) {
+	if a.allowed[userID] == nil {
+		a.allowed[userID] = make(map[string]bool)
+	}
+	for _, p := range perms {
+		a.allowed[userID][p] = true
+	}
+}
+
+func (a *stubAuthorizer) Authorize(_ context.Context, principal auth.Principal, permission string) error {
+	if a.allowed[principal.UserID]["*"] || a.allowed[principal.UserID][permission] {
+		return nil
+	}
+	return apperror.Forbidden("missing permission: " + permission)
+}
+
+func (a *stubAuthorizer) IsRootUser(_ context.Context, userID uuid.UUID) (bool, error) {
+	return a.allowed[userID]["*"], nil
+}
+
+var _ rbacapp.Authorizer = (*stubAuthorizer)(nil)
+
+type walletTestEnv struct {
+	pool       *pgxpool.Pool
+	txRunner   db.TxRunner
+	clk        *clock.FixedClock
+	auditSvc   *auditapp.Service
+	peopleSvc  *peopleapp.Service
+	bookingSvc *bookingapp.Service
+	walletRepo *walletpg.Repository
+	walletSvc  *walletapp.Service
+	authz      *stubAuthorizer
+	router     *gin.Engine
+	principals map[string]auth.Principal
+}
+
+func setupWalletTestEnv(t *testing.T) *walletTestEnv {
+	t.Helper()
+	pg := testutil.StartPostgres(t)
+	pool := pg.Pool
+	txRunner := db.NewTxRunner(pool)
+	fixedNow := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	clk := clock.NewFixed(fixedNow)
+	ids := id.NewUUIDGenerator()
+	authz := newStubAuthorizer()
+
+	auditSvc := auditapp.NewService(auditpg.NewRepository(pool), clk, ids)
+	peopleSvc := peopleapp.NewService(txRunner, peoplepg.NewRepository(pool), nil, nil, auditSvc, auditSvc, clk, ids)
+	propertySvc := propertyapp.NewService(txRunner, propertypg.NewRepository(pool), authz, auditSvc, clk, ids)
+	pricingSvc := pricingapp.NewService(txRunner, pricingpg.NewRepository(pool), propertySvc, authz, auditSvc, clk, ids)
+	bookingSvc := bookingapp.NewService(txRunner, bookingpg.NewRepository(pool), propertySvc, propertySvc, pricingSvc, peopleSvc, authz, auditSvc, auditSvc, clk, ids)
+	walletRepo := walletpg.NewRepository(pool)
+	walletSvc := walletapp.NewService(txRunner, walletRepo, peopleSvc, bookingSvc, authz, auditSvc, auditSvc, clk, ids).
+		WithSePayConfig(walletapp.SePayConfig{
+			WebhookSecret:    "test-sepay-secret",
+			ReceivingAccount: "0123456789",
+		})
+	peopleSvc.SetWalletProvisionerHook(walletSvc)
+
+	principals := make(map[string]auth.Principal)
+	authMiddleware := func(c *gin.Context) {
+		tok := c.GetHeader("X-Test-Auth")
+		if p, ok := principals[tok]; ok {
+			c.Request = c.Request.WithContext(auth.WithPrincipal(c.Request.Context(), p))
+			c.Next()
+			return
+		}
+		platformhttp.WriteError(c, apperror.Unauthenticated("missing test auth"))
+		c.Abort()
+	}
+
+	handler := wallethttp.NewHandler(walletSvc, authz)
+	router := platformhttp.NewRouter(platformhttp.RouterConfig{}, func(api *gin.RouterGroup) {
+		handler.RegisterRoutes(api, authMiddleware)
+	})
+
+	return &walletTestEnv{
+		pool:       pool,
+		txRunner:   txRunner,
+		clk:        clk,
+		auditSvc:   auditSvc,
+		peopleSvc:  peopleSvc,
+		bookingSvc: bookingSvc,
+		walletRepo: walletRepo,
+		walletSvc:  walletSvc,
+		authz:      authz,
+		router:     router,
+		principals: principals,
+	}
+}
+
+func (e *walletTestEnv) seedUserAndCustomer(t *testing.T, label, email string, provisionWallet bool) (uuid.UUID, uuid.UUID) {
+	t.Helper()
+	ctx := context.Background()
+	userID := uuid.New()
+	_, err := e.pool.Exec(ctx, `
+		INSERT INTO users (id, email, display_name, kind, status)
+		VALUES ($1, $2, $3, 'customer', 'active')
+	`, userID, email, label)
+	require.NoError(t, err)
+
+	customerID := uuid.New()
+	_, err = e.pool.Exec(ctx, `
+		INSERT INTO customers (id, user_id, full_name, phone, email, source)
+		VALUES ($1, $2, $3, '0901234567', $4, 'online')
+	`, customerID, userID, label, email)
+	require.NoError(t, err)
+
+	if provisionWallet {
+		_, err = e.walletSvc.EnsureWallet(ctx, customerID)
+		require.NoError(t, err)
+	}
+	return userID, customerID
+}
+
+func (e *walletTestEnv) seedStaff(t *testing.T, label, email string, perms ...string) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	userID := uuid.New()
+	_, err := e.pool.Exec(ctx, `
+		INSERT INTO users (id, email, display_name, kind, status)
+		VALUES ($1, $2, $3, 'staff', 'active')
+	`, userID, email, label)
+	require.NoError(t, err)
+	e.authz.grant(userID, perms...)
+	return userID
+}
+
+func (e *walletTestEnv) seedPendingBooking(t *testing.T, customerID uuid.UUID, groupID *uuid.UUID, total decimal.Decimal) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	rtID := uuid.New()
+	_, err := e.pool.Exec(ctx, `
+		INSERT INTO room_types (id, code, name, base_nightly_rate, capacity, is_bookable)
+		VALUES ($1, $2, 'Deluxe', 1000000.00, 2, true)
+	`, rtID, "RT-"+rtID.String()[:8])
+	require.NoError(t, err)
+
+	roomID := uuid.New()
+	_, err = e.pool.Exec(ctx, `
+		INSERT INTO rooms (id, code, name, room_type_id, floor, capacity, operational_status)
+		VALUES ($1, $2, 'Room Test', $3, 1, 2, 'available')
+	`, roomID, "R-"+roomID.String()[:6], rtID)
+	require.NoError(t, err)
+
+	var vatRateID uuid.UUID
+	err = e.pool.QueryRow(ctx, `SELECT id FROM vat_rates WHERE is_active = true LIMIT 1`).Scan(&vatRateID)
+	if err != nil {
+		vatRateID = uuid.New()
+		_, err = e.pool.Exec(ctx, `
+			INSERT INTO vat_rates (id, code, name, rate, is_active)
+			VALUES ($1, 'VAT10', 'VAT 10%', 0.1000, true)
+		`, vatRateID)
+		require.NoError(t, err)
+	}
+
+	bookingID := uuid.New()
+	_, err = e.pool.Exec(ctx, `
+		INSERT INTO bookings (
+			id, booking_group_id, reference_code, customer_id, room_type_id, room_id,
+			stay, adults, children, status, nightly_rate_snapshot, vat_rate_id, vat_rate_snapshot,
+			subtotal_amount, vat_amount, total_amount, currency, expires_at, idempotency_key
+		) VALUES (
+			$1, $2, $3, $4, $5, $6,
+			daterange('2026-06-10', '2026-06-11', '[)'), 2, 0, 'pending', $7, $8, 0.0000,
+			$7, 0.00, $7, 'VND', $9, $10
+		)
+	`, bookingID, groupID, "BK-"+bookingID.String()[:8], customerID, rtID, roomID, total, vatRateID, e.clk.Now().Add(30*time.Minute), "bk-idem-"+bookingID.String())
+	require.NoError(t, err)
+	return bookingID
+}
+
+func TestWalletSchemaConstraints(t *testing.T) {
+	env := setupWalletTestEnv(t)
+	ctx := context.Background()
+
+	_, customerID := env.seedUserAndCustomer(t, "Alice", "alice@example.com", true)
+	wallet, err := env.walletRepo.GetWalletByCustomerID(ctx, customerID)
+	require.NoError(t, err)
+
+	// 1. Negative available_balance and held_balance rejected by CHECK constraint.
+	_, err = env.pool.Exec(ctx, `UPDATE wallets SET available_balance = -1.00 WHERE id = $1`, wallet.ID)
+	require.Error(t, err)
+	_, err = env.pool.Exec(ctx, `UPDATE wallets SET held_balance = -0.01 WHERE id = $1`, wallet.ID)
+	require.Error(t, err)
+
+	// 2. Duplicate wallet_ledger_entries.idempotency_key rejected by UNIQUE constraint.
+	_, err = env.walletRepo.InsertWalletLedgerEntry(ctx, domain.LedgerEntry{
+		ID:             uuid.New(),
+		WalletID:       wallet.ID,
+		EntryType:      domain.LedgerEntryManualDeposit,
+		Amount:         decimal.NewFromInt(100000),
+		AvailableAfter: decimal.NewFromInt(100000),
+		HeldAfter:      decimal.Zero,
+		IdempotencyKey: "ledger-idem-1",
+		CreatedAt:      env.clk.Now(),
+	})
+	require.NoError(t, err)
+
+	_, err = env.walletRepo.InsertWalletLedgerEntry(ctx, domain.LedgerEntry{
+		ID:             uuid.New(),
+		WalletID:       wallet.ID,
+		EntryType:      domain.LedgerEntryManualDeposit,
+		Amount:         decimal.NewFromInt(100000),
+		AvailableAfter: decimal.NewFromInt(200000),
+		HeldAfter:      decimal.Zero,
+		IdempotencyKey: "ledger-idem-1",
+		CreatedAt:      env.clk.Now(),
+	})
+	require.Error(t, err)
+
+	// 3. payment_intents constraints: target XOR and wallet_amount + bank_amount = total_amount.
+	groupID := uuid.New()
+	_, err = env.pool.Exec(ctx, `
+		INSERT INTO booking_groups (id, reference_code, customer_id, status, idempotency_key)
+		VALUES ($1, 'GRP-TEST01', $2, 'pending', 'grp-idem-1')
+	`, groupID, customerID)
+	require.NoError(t, err)
+
+	bookingID := env.seedPendingBooking(t, customerID, &groupID, decimal.NewFromInt(1000000))
+
+	// Both NULL -> fails chk_payment_intents_target_xor
+	_, err = env.pool.Exec(ctx, `
+		INSERT INTO payment_intents (id, customer_id, total_amount, wallet_amount, bank_amount, status, expires_at, idempotency_key)
+		VALUES ($1, $2, 1000000, 1000000, 0, 'created', $3, 'pi-xor-null')
+	`, uuid.New(), customerID, env.clk.Now().Add(15*time.Minute))
+	require.Error(t, err)
+
+	// Both NOT NULL -> fails chk_payment_intents_target_xor
+	_, err = env.pool.Exec(ctx, `
+		INSERT INTO payment_intents (id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, status, expires_at, idempotency_key)
+		VALUES ($1, $2, $3, $4, 1000000, 1000000, 0, 'created', $5, 'pi-xor-both')
+	`, uuid.New(), customerID, bookingID, groupID, env.clk.Now().Add(15*time.Minute))
+	require.Error(t, err)
+
+	// wallet_amount + bank_amount != total_amount -> fails chk_payment_intents_amount_sum
+	_, err = env.pool.Exec(ctx, `
+		INSERT INTO payment_intents (id, customer_id, booking_id, total_amount, wallet_amount, bank_amount, status, expires_at, idempotency_key)
+		VALUES ($1, $2, $3, 1000000, 400000, 500000, 'created', $4, 'pi-sum-bad')
+	`, uuid.New(), customerID, bookingID, env.clk.Now().Add(15*time.Minute))
+	require.Error(t, err)
+
+	// Valid single-target intent succeeds.
+	_, err = env.pool.Exec(ctx, `
+		INSERT INTO payment_intents (id, customer_id, booking_id, total_amount, wallet_amount, bank_amount, status, expires_at, idempotency_key)
+		VALUES ($1, $2, $3, 1000000, 400000, 600000, 'awaiting_bank_transfer', $4, 'pi-valid-1')
+	`, uuid.New(), customerID, bookingID, env.clk.Now().Add(15*time.Minute))
+	require.NoError(t, err)
+
+	// 4. bank_receipts unique provider_tx_id.
+	_, err = env.pool.Exec(ctx, `
+		INSERT INTO bank_receipts (id, provider_tx_id, receiving_account, amount, raw_payload_hash, status, received_at)
+		VALUES ($1, 'sepay-tx-999', '0123456789', 600000, E'\\x0102', 'unmatched', $2)
+	`, uuid.New(), env.clk.Now())
+	require.NoError(t, err)
+
+	_, err = env.pool.Exec(ctx, `
+		INSERT INTO bank_receipts (id, provider_tx_id, receiving_account, amount, raw_payload_hash, status, received_at)
+		VALUES ($1, 'sepay-tx-999', '0123456789', 600000, E'\\x0102', 'unmatched', $2)
+	`, uuid.New(), env.clk.Now())
+	require.Error(t, err)
+}
+
+func TestWalletAndLedgerReadAPIs(t *testing.T) {
+	env := setupWalletTestEnv(t)
+	ctx := context.Background()
+
+	// Seed two customers (Alice without pre-created wallet to verify lazy ensure, Bob with wallet).
+	aliceUID, aliceCID := env.seedUserAndCustomer(t, "Alice", "alice2@example.com", false)
+	bobUID, bobCID := env.seedUserAndCustomer(t, "Bob", "bob@example.com", true)
+	staffReaderUID := env.seedStaff(t, "Accountant", "acc@hotel.local", "wallet.read")
+	staffNoPermUID := env.seedStaff(t, "Housekeeper", "hk@hotel.local")
+
+	env.principals["alice"] = auth.Principal{UserID: aliceUID, Kind: "customer"}
+	env.principals["bob"] = auth.Principal{UserID: bobUID, Kind: "customer"}
+	env.principals["acc"] = auth.Principal{UserID: staffReaderUID, Kind: "staff"}
+	env.principals["noperm"] = auth.Principal{UserID: staffNoPermUID, Kind: "staff"}
+
+	// 1. Alice reads own wallet -> lazily created with 0 balance.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/wallet", nil)
+	req.Header.Set("X-Test-Auth", "alice")
+	rec := httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var aliceWallet domain.Wallet
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &aliceWallet))
+	require.Equal(t, aliceCID, aliceWallet.CustomerID)
+	require.True(t, aliceWallet.AvailableBalance.Equal(decimal.Zero))
+	require.True(t, aliceWallet.HeldBalance.Equal(decimal.Zero))
+
+	// Seed 3 ledger entries for Alice at distinct timestamps.
+	t0 := env.clk.Now()
+	entries := []domain.LedgerEntry{
+		{
+			ID: uuid.New(), WalletID: aliceWallet.ID, EntryType: domain.LedgerEntryManualDeposit,
+			Amount: decimal.NewFromInt(500000), AvailableAfter: decimal.NewFromInt(500000), HeldAfter: decimal.Zero,
+			IdempotencyKey: "e1", Note: "first", CreatedAt: t0.Add(1 * time.Minute),
+		},
+		{
+			ID: uuid.New(), WalletID: aliceWallet.ID, EntryType: domain.LedgerEntryWithdrawalDemo,
+			Amount: decimal.NewFromInt(100000), AvailableAfter: decimal.NewFromInt(400000), HeldAfter: decimal.Zero,
+			IdempotencyKey: "e2", Note: "second", CreatedAt: t0.Add(2 * time.Minute),
+		},
+		{
+			ID: uuid.New(), WalletID: aliceWallet.ID, EntryType: domain.LedgerEntryManualDeposit,
+			Amount: decimal.NewFromInt(200000), AvailableAfter: decimal.NewFromInt(600000), HeldAfter: decimal.Zero,
+			IdempotencyKey: "e3", Note: "third", CreatedAt: t0.Add(3 * time.Minute),
+		},
+	}
+	for _, e := range entries {
+		_, err := env.walletRepo.InsertWalletLedgerEntry(ctx, e)
+		require.NoError(t, err)
+	}
+
+	// 2. Alice reads own ledger with limit=2 -> gets 2 newest + nextCursor, then fetches page 2.
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/wallet/ledger?limit=2", nil)
+	req.Header.Set("X-Test-Auth", "alice")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var page1 platformhttp.PageResponse[domain.LedgerEntry]
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &page1))
+	require.Len(t, page1.Data, 2)
+	require.Equal(t, "third", page1.Data[0].Note)
+	require.Equal(t, "second", page1.Data[1].Note)
+	require.NotNil(t, page1.Page.NextCursor)
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/wallet/ledger?limit=2&cursor="+*page1.Page.NextCursor, nil)
+	req.Header.Set("X-Test-Auth", "alice")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var page2 platformhttp.PageResponse[domain.LedgerEntry]
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &page2))
+	require.Len(t, page2.Data, 1)
+	require.Equal(t, "first", page2.Data[0].Note)
+	require.Nil(t, page2.Page.NextCursor)
+
+	// 3. Filter ledger by entryType=manual_deposit -> returns 2 entries.
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/wallet/ledger?entryType=manual_deposit", nil)
+	req.Header.Set("X-Test-Auth", "alice")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var filtered platformhttp.PageResponse[domain.LedgerEntry]
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &filtered))
+	require.Len(t, filtered.Data, 2)
+
+	// 4. Negative ownership: Alice tries to read Bob's wallet and ledger -> 403.
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/wallet?customerId=%s", bobCID), nil)
+	req.Header.Set("X-Test-Auth", "alice")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusForbidden, rec.Code)
+
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/wallet/ledger?customerId=%s", bobCID), nil)
+	req.Header.Set("X-Test-Auth", "alice")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusForbidden, rec.Code)
+
+	// 5. Staff with wallet.read can read Alice's wallet and ledger; staff without wallet.read gets 403.
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/wallet?customerId=%s", aliceCID), nil)
+	req.Header.Set("X-Test-Auth", "acc")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/wallet?customerId=%s", aliceCID), nil)
+	req.Header.Set("X-Test-Auth", "noperm")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusForbidden, rec.Code)
+}

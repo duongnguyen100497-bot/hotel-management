@@ -662,6 +662,11 @@ func (s *Service) CreateWalkInCustomer(ctx context.Context, actor auth.Principal
 		if err != nil {
 			return err
 		}
+		if s.walletHook != nil {
+			if err := s.walletHook.EnsureCustomerWallet(txCtx, c.ID, uuid.Nil); err != nil {
+				return err
+			}
+		}
 		if s.audit != nil {
 			if err := s.audit.Record(txCtx, auditapp.AuditEntry{
 				ActorUserID:   &actor.UserID,

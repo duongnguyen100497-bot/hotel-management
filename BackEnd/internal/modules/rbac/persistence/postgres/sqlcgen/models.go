@@ -48,6 +48,25 @@ type AuthSession struct {
 	UserAgentHash    []byte     `json:"user_agent_hash"`
 }
 
+type BankReceipt struct {
+	ID                     uuid.UUID      `json:"id"`
+	Provider               string         `json:"provider"`
+	ProviderTxID           string         `json:"provider_tx_id"`
+	ReceivingAccount       string         `json:"receiving_account"`
+	Amount                 pgtype.Numeric `json:"amount"`
+	Currency               string         `json:"currency"`
+	ParsedReference        pgtype.Text    `json:"parsed_reference"`
+	TransferContent        pgtype.Text    `json:"transfer_content"`
+	RawPayloadHash         []byte         `json:"raw_payload_hash"`
+	Status                 string         `json:"status"`
+	MatchedPaymentIntentID *uuid.UUID     `json:"matched_payment_intent_id"`
+	CreditedCustomerID     *uuid.UUID     `json:"credited_customer_id"`
+	ReceivedAt             time.Time      `json:"received_at"`
+	ReconciledBy           *uuid.UUID     `json:"reconciled_by"`
+	ReconciledAt           *time.Time     `json:"reconciled_at"`
+	ReconcileNote          pgtype.Text    `json:"reconcile_note"`
+}
+
 type Booking struct {
 	ID                  uuid.UUID                 `json:"id"`
 	ReferenceCode       string                    `json:"reference_code"`
@@ -195,6 +214,35 @@ type PasswordResetToken struct {
 	CreatedAt time.Time  `json:"created_at"`
 }
 
+type PaymentAllocation struct {
+	ID                  uuid.UUID      `json:"id"`
+	PaymentIntentID     uuid.UUID      `json:"payment_intent_id"`
+	BookingID           uuid.UUID      `json:"booking_id"`
+	WalletLedgerEntryID *uuid.UUID     `json:"wallet_ledger_entry_id"`
+	BankReceiptID       *uuid.UUID     `json:"bank_receipt_id"`
+	Amount              pgtype.Numeric `json:"amount"`
+	Source              string         `json:"source"`
+	SettledAt           time.Time      `json:"settled_at"`
+}
+
+type PaymentIntent struct {
+	ID             uuid.UUID      `json:"id"`
+	CustomerID     uuid.UUID      `json:"customer_id"`
+	BookingID      *uuid.UUID     `json:"booking_id"`
+	BookingGroupID *uuid.UUID     `json:"booking_group_id"`
+	TotalAmount    pgtype.Numeric `json:"total_amount"`
+	WalletAmount   pgtype.Numeric `json:"wallet_amount"`
+	BankAmount     pgtype.Numeric `json:"bank_amount"`
+	Currency       string         `json:"currency"`
+	BankReference  pgtype.Text    `json:"bank_reference"`
+	Status         string         `json:"status"`
+	ExpiresAt      time.Time      `json:"expires_at"`
+	IdempotencyKey string         `json:"idempotency_key"`
+	CreatedAt      time.Time      `json:"created_at"`
+	UpdatedAt      time.Time      `json:"updated_at"`
+	Version        int32          `json:"version"`
+}
+
 type Permission struct {
 	ID          uuid.UUID   `json:"id"`
 	Code        string      `json:"code"`
@@ -202,6 +250,19 @@ type Permission struct {
 	Description pgtype.Text `json:"description"`
 	IsSystem    bool        `json:"is_system"`
 	ArchivedAt  *time.Time  `json:"archived_at"`
+}
+
+type Refund struct {
+	ID                  uuid.UUID      `json:"id"`
+	BookingID           uuid.UUID      `json:"booking_id"`
+	CustomerID          uuid.UUID      `json:"customer_id"`
+	WalletLedgerEntryID uuid.UUID      `json:"wallet_ledger_entry_id"`
+	Amount              pgtype.Numeric `json:"amount"`
+	Reason              string         `json:"reason"`
+	TriggerType         string         `json:"trigger_type"`
+	IdempotencyKey      string         `json:"idempotency_key"`
+	CreatedBy           *uuid.UUID     `json:"created_by"`
+	CreatedAt           time.Time      `json:"created_at"`
 }
 
 type ReservationHold struct {
@@ -347,4 +408,41 @@ type VatRate struct {
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	Version   int32          `json:"version"`
+}
+
+type Wallet struct {
+	ID               uuid.UUID      `json:"id"`
+	CustomerID       uuid.UUID      `json:"customer_id"`
+	AvailableBalance pgtype.Numeric `json:"available_balance"`
+	HeldBalance      pgtype.Numeric `json:"held_balance"`
+	Currency         string         `json:"currency"`
+	CreatedAt        time.Time      `json:"created_at"`
+	UpdatedAt        time.Time      `json:"updated_at"`
+	Version          int32          `json:"version"`
+}
+
+type WalletHold struct {
+	ID              uuid.UUID      `json:"id"`
+	WalletID        uuid.UUID      `json:"wallet_id"`
+	PaymentIntentID uuid.UUID      `json:"payment_intent_id"`
+	Amount          pgtype.Numeric `json:"amount"`
+	Status          string         `json:"status"`
+	ExpiresAt       time.Time      `json:"expires_at"`
+	CreatedAt       time.Time      `json:"created_at"`
+	UpdatedAt       time.Time      `json:"updated_at"`
+}
+
+type WalletLedgerEntry struct {
+	ID             uuid.UUID      `json:"id"`
+	WalletID       uuid.UUID      `json:"wallet_id"`
+	EntryType      string         `json:"entry_type"`
+	Amount         pgtype.Numeric `json:"amount"`
+	AvailableAfter pgtype.Numeric `json:"available_after"`
+	HeldAfter      pgtype.Numeric `json:"held_after"`
+	ReferenceType  pgtype.Text    `json:"reference_type"`
+	ReferenceID    *uuid.UUID     `json:"reference_id"`
+	IdempotencyKey string         `json:"idempotency_key"`
+	Note           pgtype.Text    `json:"note"`
+	CreatedBy      *uuid.UUID     `json:"created_by"`
+	CreatedAt      time.Time      `json:"created_at"`
 }

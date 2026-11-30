@@ -1745,6 +1745,84 @@ paths:
         "409":
           description: One or more bookings invalid to cancel (entire batch rolled back)
 
+  /api/v1/wallet:
+    get:
+      summary: Get customer wallet balance (owner or staff with wallet.read via customerId)
+      operationId: getWallet
+      tags:
+        - Wallet
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: customerId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Wallet summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Wallet"
+        "403":
+          description: Forbidden
+
+  /api/v1/wallet/ledger:
+    get:
+      summary: List append-only wallet ledger entries with cursor pagination
+      operationId: listWalletLedger
+      tags:
+        - Wallet
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: customerId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: entryType
+          in: query
+          schema:
+            type: string
+        - name: from
+          in: query
+          schema:
+            type: string
+        - name: to
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paginated wallet ledger entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - page
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/WalletLedgerEntry"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "403":
+          description: Forbidden
+
 components:
   securitySchemes:
     BearerAuth:
@@ -2535,3 +2613,75 @@ components:
               roomCount:
                 type: integer
                 minimum: 1
+
+    Wallet:
+      type: object
+      required:
+        - id
+        - customerId
+        - availableBalance
+        - heldBalance
+        - currency
+      properties:
+        id:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+        availableBalance:
+          type: string
+        heldBalance:
+          type: string
+        currency:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+
+    WalletLedgerEntry:
+      type: object
+      required:
+        - id
+        - walletId
+        - entryType
+        - amount
+        - availableAfter
+        - heldAfter
+        - idempotencyKey
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        walletId:
+          type: string
+          format: uuid
+        entryType:
+          type: string
+        amount:
+          type: string
+        availableAfter:
+          type: string
+        heldAfter:
+          type: string
+        referenceType:
+          type: string
+        referenceId:
+          type: string
+          format: uuid
+        idempotencyKey:
+          type: string
+        note:
+          type: string
+        createdBy:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time

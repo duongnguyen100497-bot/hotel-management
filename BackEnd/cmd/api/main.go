@@ -39,6 +39,9 @@ import (
 	rbacapp "github.com/trandinh0506/hotel-management/backend/internal/modules/rbac/application"
 	rbachttp "github.com/trandinh0506/hotel-management/backend/internal/modules/rbac/delivery/http"
 	rbacpg "github.com/trandinh0506/hotel-management/backend/internal/modules/rbac/persistence/postgres"
+	walletapp "github.com/trandinh0506/hotel-management/backend/internal/modules/wallet/application"
+	wallethttp "github.com/trandinh0506/hotel-management/backend/internal/modules/wallet/delivery/http"
+	walletpg "github.com/trandinh0506/hotel-management/backend/internal/modules/wallet/persistence/postgres"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/auth"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/clock"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/config"
@@ -176,6 +179,13 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		WithLogger(logger)
 	propertySvc.SetAvailabilityReader(bookingSvc)
 	peopleSvc.SetCustomerArchiveChecker(bookingSvc)
+	walletSvc := walletapp.NewService(txRunner, walletpg.NewRepository(pool), peopleSvc, bookingSvc, rbacSvc, auditSvc, auditSvc, sysClock, idGen).
+		WithSePayConfig(walletapp.SePayConfig{
+			WebhookSecret:    cfg.SePayWebhookSecret,
+			ReceivingAccount: cfg.SePayReceivingAccount,
+		}).
+		WithLogger(logger)
+	peopleSvc.SetWalletProvisionerHook(walletSvc)
 	outboxWorker.Register(mediaapp.EventMediaObjectDeleteRequested, mediaSvc.HandleObjectDeleteRequested)
 
 	workerWG.Add(1)
@@ -213,6 +223,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	pricingHandler := pricinghttp.NewHandler(pricingSvc, rbacSvc)
 	mediaHandler := mediahttp.NewHandler(mediaSvc, rbacSvc)
 	bookingHandler := bookinghttp.NewHandler(bookingSvc, rbacSvc)
+	walletHandler := wallethttp.NewHandler(walletSvc, rbacSvc)
 
 	router := platformhttp.NewRouter(platformhttp.RouterConfig{
 		Logger:             logger,
@@ -228,6 +239,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		pricingHandler.RegisterRoutes(api, authMiddleware)
 		mediaHandler.RegisterRoutes(api, authMiddleware)
 		bookingHandler.RegisterRoutes(api, authMiddleware)
+		walletHandler.RegisterRoutes(api, authMiddleware)
 	})
 
 	srv := &http.Server{
