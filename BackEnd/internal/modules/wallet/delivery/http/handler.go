@@ -12,6 +12,7 @@ import (
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/apperror"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/auth"
 	platformhttp "github.com/trandinh0506/hotel-management/backend/internal/platform/http"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/money"
 )
 
 // Handler exposes HTTP endpoints for wallets, payment intents, SePay webhooks, reconciliation, and refunds.
@@ -35,6 +36,8 @@ func (h *Handler) RegisterRoutes(api *gin.RouterGroup, authMiddleware gin.Handle
 	{
 		authed.GET("/wallet", h.handleGetWallet)
 		authed.GET("/wallet/ledger", h.handleListWalletLedger)
+		authed.POST("/wallet/deposits", h.handleManualDeposit)
+		authed.POST("/wallet/withdrawals", h.handleWithdrawDemo)
 	}
 }
 
@@ -102,6 +105,105 @@ func (h *Handler) handleListWalletLedger(c *gin.Context) {
 		return
 	}
 	platformhttp.WriteJSON(c, http.StatusOK, resp)
+}
+
+type manualDepositRequest struct {
+	CustomerID string `json:"customerId"`
+	Amount     string `json:"amount"`
+	Note       string `json:"note"`
+}
+
+func (h *Handler) handleManualDeposit(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	var req manualDepositRequest
+	if err := platformhttp.DecodeJSON(c, &req); err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	customerID, err := uuid.Parse(strings.TrimSpace(req.CustomerID))
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid customerId", apperror.FieldError{
+			Field:   "customerId",
+			Message: "must be a valid UUID",
+		}))
+		return
+	}
+
+	amount, err := money.Parse(req.Amount)
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid amount", apperror.FieldError{
+			Field:   "amount",
+			Message: err.Error(),
+		}))
+		return
+	}
+
+	res, err := h.service.ManualDeposit(c.Request.Context(), actor, walletapp.ManualDepositParams{
+		CustomerID:     customerID,
+		Amount:         amount,
+		Note:           req.Note,
+		IdempotencyKey: platformhttp.IdempotencyKey(c),
+	})
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	status := http.StatusCreated
+	if res.Replayed {
+		status = http.StatusOK
+	}
+	platformhttp.WriteJSON(c, status, res)
+}
+
+type withdrawDemoRequest struct {
+	Amount string `json:"amount"`
+	Note   string `json:"note"`
+}
+
+func (h *Handler) handleWithdrawDemo(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	var req withdrawDemoRequest
+	if err := platformhttp.DecodeJSON(c, &req); err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	amount, err := money.Parse(req.Amount)
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid amount", apperror.FieldError{
+			Field:   "amount",
+			Message: err.Error(),
+		}))
+		return
+	}
+
+	res, err := h.service.WithdrawDemo(c.Request.Context(), actor, walletapp.WithdrawDemoParams{
+		Amount:         amount,
+		Note:           req.Note,
+		IdempotencyKey: platformhttp.IdempotencyKey(c),
+	})
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	status := http.StatusCreated
+	if res.Replayed {
+		status = http.StatusOK
+	}
+	platformhttp.WriteJSON(c, status, res)
 }
 
 func parseOptionalUUIDQuery(c *gin.Context, param string) (*uuid.UUID, error) {

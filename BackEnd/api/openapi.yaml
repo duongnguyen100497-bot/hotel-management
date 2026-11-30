@@ -1823,6 +1823,50 @@ paths:
         "403":
           description: Forbidden
 
+  /api/v1/wallet/deposits:
+    post:
+      summary: Record a manual admin/accounting deposit into a customer wallet (`wallet.deposit`, requires Idempotency-Key)
+      operationId: createManualWalletDeposit
+      tags:
+        - Wallet
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        "201":
+          description: Deposit recorded
+        "200":
+          description: Idempotent replay of existing deposit
+        "403":
+          description: Forbidden
+
+  /api/v1/wallet/withdrawals:
+    post:
+      summary: Simulated customer wallet withdrawal (deducts available balance & appends withdrawal_demo ledger; no external bank payout)
+      operationId: createSimulatedWalletWithdrawal
+      tags:
+        - Wallet
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        "201":
+          description: Simulated withdrawal recorded
+        "200":
+          description: Idempotent replay of existing withdrawal
+        "409":
+          description: Insufficient wallet balance (`insufficient_wallet_balance`)
+
 components:
   securitySchemes:
     BearerAuth:

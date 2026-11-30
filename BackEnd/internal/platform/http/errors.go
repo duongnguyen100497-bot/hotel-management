@@ -53,7 +53,10 @@ func statusFromCode(code string) int {
 		return http.StatusNotFound
 	case apperror.CodeMethodNotAllowed:
 		return http.StatusMethodNotAllowed
-	case apperror.CodeConflict, apperror.CodeVersionConflict:
+	case apperror.CodeConflict,
+		apperror.CodeVersionConflict,
+		apperror.CodeInsufficientWalletBalance,
+		apperror.CodeRefundExceedsSettled:
 		return http.StatusConflict
 	case apperror.CodePayloadTooLarge:
 		return http.StatusRequestEntityTooLarge

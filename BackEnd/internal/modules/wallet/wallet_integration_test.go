@@ -1,11 +1,14 @@
 package wallet_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -423,4 +426,106 @@ func TestWalletAndLedgerReadAPIs(t *testing.T) {
 	rec = httptest.NewRecorder()
 	env.router.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+func TestManualDepositAndSimulatedWithdrawalConcurrency(t *testing.T) {
+	env := setupWalletTestEnv(t)
+
+	aliceUID, aliceCID := env.seedUserAndCustomer(t, "Alice", "alice-dep@example.com", true)
+	accUID := env.seedStaff(t, "Accountant", "acc-dep@hotel.local", "wallet.deposit", "wallet.read")
+
+	env.principals["alice"] = auth.Principal{UserID: aliceUID, Kind: "customer"}
+	env.principals["acc"] = auth.Principal{UserID: accUID, Kind: "staff"}
+
+	// 1. Customer calling POST /wallet/deposits -> 403.
+	body := fmt.Sprintf(`{"customerId":"%s","amount":"1000000.00","note":"self-hack"}`, aliceCID)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/wallet/deposits", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Auth", "alice")
+	req.Header.Set("Idempotency-Key", "cust-try-1")
+	rec := httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusForbidden, rec.Code)
+
+	// 2. Accountant deposits 1,000,000 VND -> 201 Created.
+	body = fmt.Sprintf(`{"customerId":"%s","amount":"1000000.00","note":"demo topup"}`, aliceCID)
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/wallet/deposits", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Auth", "acc")
+	req.Header.Set("Idempotency-Key", "dep-1")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusCreated, rec.Code)
+
+	var depRes walletapp.WalletMovementResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &depRes))
+	require.False(t, depRes.Replayed)
+	require.True(t, depRes.Wallet.AvailableBalance.Equal(decimal.NewFromInt(1000000)))
+	require.Equal(t, domain.LedgerEntryManualDeposit, depRes.Entry.EntryType)
+
+	// 3. Replaying same Idempotency-Key -> 200 OK, does NOT double-credit.
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/wallet/deposits", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Auth", "acc")
+	req.Header.Set("Idempotency-Key", "dep-1")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var replayRes walletapp.WalletMovementResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &replayRes))
+	require.True(t, replayRes.Replayed)
+	require.Equal(t, depRes.Entry.ID, replayRes.Entry.ID)
+	require.True(t, replayRes.Wallet.AvailableBalance.Equal(decimal.NewFromInt(1000000)))
+
+	// 4. Customer withdraws 500,000 VND (demo) -> balance 500,000 VND, withdrawal_demo ledger entry.
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/wallet/withdrawals", bytes.NewBufferString(`{"amount":"500000.00","note":"demo withdraw to Vietcombank"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Auth", "alice")
+	req.Header.Set("Idempotency-Key", "wd-1")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusCreated, rec.Code)
+
+	var wdRes walletapp.WalletMovementResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &wdRes))
+	require.True(t, wdRes.Wallet.AvailableBalance.Equal(decimal.NewFromInt(500000)))
+	require.Equal(t, domain.LedgerEntryWithdrawalDemo, wdRes.Entry.EntryType)
+
+	// 5. Concurrency test: balance is 500,000 VND; fire 5 concurrent goroutines withdrawing 300,000 VND each
+	// with 5 distinct Idempotency-Keys -> EXACTLY 1 succeeds (201), 4 fail with 409 insufficient_wallet_balance, final balance = 200,000 VND.
+	var (
+		wg        sync.WaitGroup
+		succeeded atomic.Int32
+		conflicts atomic.Int32
+	)
+	for i := 0; i < 5; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			r := httptest.NewRequest(http.MethodPost, "/api/v1/wallet/withdrawals", bytes.NewBufferString(`{"amount":"300000.00","note":"concurrent demo"}`))
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("X-Test-Auth", "alice")
+			r.Header.Set("Idempotency-Key", fmt.Sprintf("wd-race-%d", idx))
+			w := httptest.NewRecorder()
+			env.router.ServeHTTP(w, r)
+			switch w.Code {
+			case http.StatusCreated:
+				succeeded.Add(1)
+			case http.StatusConflict:
+				var envErr platformhttp.ErrorEnvelope
+				if json.Unmarshal(w.Body.Bytes(), &envErr) == nil && envErr.Error.Code == apperror.CodeInsufficientWalletBalance {
+					conflicts.Add(1)
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	require.Equal(t, int32(1), succeeded.Load(), "exactly one concurrent withdrawal must succeed")
+	require.Equal(t, int32(4), conflicts.Load(), "four concurrent withdrawals must fail with 409 insufficient_wallet_balance")
+
+	finalWallet, err := env.walletRepo.GetWalletByCustomerID(context.Background(), aliceCID)
+	require.NoError(t, err)
+	require.True(t, finalWallet.AvailableBalance.Equal(decimal.NewFromInt(200000)), "final balance must be 200000, got %s", finalWallet.AvailableBalance.String())
 }
