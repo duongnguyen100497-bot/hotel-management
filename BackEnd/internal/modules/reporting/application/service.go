@@ -22,12 +22,13 @@ const occupancySnapshotAdvisoryLockKey int64 = 61001900
 
 // Exported application-level aliases for cross-module callers.
 type (
-	DailyOccupancySnapshot = domain.DailyOccupancySnapshot
-	OccupancyBucket        = domain.OccupancyBucket
-	OccupancyReport        = domain.OccupancyReport
-	ChannelRevenue         = domain.ChannelRevenue
-	RevenueBucket          = domain.RevenueBucket
-	RevenueReport          = domain.RevenueReport
+	DailyOccupancySnapshot   = domain.DailyOccupancySnapshot
+	OccupancyBucket          = domain.OccupancyBucket
+	OccupancyReport          = domain.OccupancyReport
+	ChannelRevenue           = domain.ChannelRevenue
+	RevenueBucket            = domain.RevenueBucket
+	RevenueReport            = domain.RevenueReport
+	ReturningCustomersReport = domain.ReturningCustomersReport
 )
 
 // OccupancySnapshotScheduler defines the background 19:00 occupancy snapshot & backfill interface.
@@ -45,6 +46,7 @@ type Repository interface {
 	InsertDailyOccupancySnapshot(ctx context.Context, snap domain.DailyOccupancySnapshot) (bool, error)
 	ListDailyOccupancySnapshots(ctx context.Context, fromDate, toDate time.Time) ([]domain.DailyOccupancySnapshot, error)
 	QueryRevenueBuckets(ctx context.Context, fromTS, toExclusiveTS time.Time, timezone string, groupBy string) ([]domain.RevenueBucket, error)
+	QueryReturningCustomers(ctx context.Context, period string, windowStart, windowEndExclusive time.Time) (returningCount int, totalActivePaid int, err error)
 }
 
 // OccupancyReportParams defines inputs for GET /api/v1/reports/occupancy.

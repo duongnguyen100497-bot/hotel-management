@@ -3,6 +3,8 @@ package http
 import (
 	"fmt"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	rbacapp "github.com/trandinh0506/hotel-management/backend/internal/modules/rbac/application"
@@ -28,6 +30,7 @@ func (h *Handler) RegisterRoutes(api *gin.RouterGroup, authMiddleware gin.Handle
 	reports := api.Group("/reports", authMiddleware)
 	reports.GET("/occupancy", rbacapp.RequirePermission(h.authz, "report.read"), h.handleGetOccupancyReport)
 	reports.GET("/revenue", rbacapp.RequirePermission(h.authz, "report.read"), h.handleGetRevenueReport)
+	reports.GET("/returning-customers", rbacapp.RequirePermission(h.authz, "report.read"), h.handleGetReturningCustomersReport)
 	reports.POST("/exports", rbacapp.RequirePermission(h.authz, "report.export"), h.handleExportReport)
 }
 
@@ -104,4 +107,56 @@ func (h *Handler) handleExportReport(c *gin.Context) {
 
 	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, res.Filename))
 	c.Data(http.StatusOK, res.ContentType, res.Data)
+}
+
+func (h *Handler) handleGetReturningCustomersReport(c *gin.Context) {
+	principal, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	year, err := parseOptionalIntQuery(c, "year")
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	month, err := parseOptionalIntQuery(c, "month")
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	quarter, err := parseOptionalIntQuery(c, "quarter")
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	report, err := h.svc.GetReturningCustomersReport(c.Request.Context(), principal, application.ReturningCustomersParams{
+		Period:     c.Query("period"),
+		AnchorDate: c.Query("anchorDate"),
+		Year:       year,
+		Month:      month,
+		Quarter:    quarter,
+	})
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, report)
+}
+
+func parseOptionalIntQuery(c *gin.Context, name string) (*int, error) {
+	raw := strings.TrimSpace(c.Query(name))
+	if raw == "" {
+		return nil, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		return nil, apperror.Validation("invalid query parameter", apperror.FieldError{
+			Field:   name,
+			Message: "must be an integer",
+		})
+	}
+	return &v, nil
 }

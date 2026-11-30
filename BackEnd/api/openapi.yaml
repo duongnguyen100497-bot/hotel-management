@@ -2346,6 +2346,58 @@ paths:
         "422":
           description: Validation error
 
+  /api/v1/reports/returning-customers:
+    get:
+      summary: Get returning customers cohort report (created_at + paid gate, 1 booking_group = 1 event) (`report.read`)
+      operationId: getReturningCustomersReport
+      tags:
+        - Reporting
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: period
+          in: query
+          schema:
+            type: string
+            enum:
+              - weekly
+              - monthly
+              - quarterly
+              - yearly
+            default: monthly
+        - name: anchorDate
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: year
+          in: query
+          schema:
+            type: integer
+        - name: month
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 12
+        - name: quarter
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 4
+      responses:
+        "200":
+          description: Returning customers cohort metrics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReturningCustomersReport"
+        "403":
+          description: Forbidden
+        "422":
+          description: Validation error
+
 components:
   securitySchemes:
     BearerAuth:
@@ -3403,3 +3455,34 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/RevenueBucket"
+
+    ReturningCustomersReport:
+      type: object
+      required:
+        - period
+        - windowStart
+        - windowEnd
+        - timezone
+        - returningCustomerCount
+        - totalActivePaidCustomers
+        - returningRate
+        - cohortDefinitionNote
+      properties:
+        period:
+          type: string
+        windowStart:
+          type: string
+          format: date
+        windowEnd:
+          type: string
+          format: date
+        timezone:
+          type: string
+        returningCustomerCount:
+          type: integer
+        totalActivePaidCustomers:
+          type: integer
+        returningRate:
+          type: string
+        cohortDefinitionNote:
+          type: string
