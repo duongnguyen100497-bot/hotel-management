@@ -2246,6 +2246,106 @@ paths:
         "422":
           description: Validation error
 
+  /api/v1/reports/revenue:
+    get:
+      summary: Get realized net revenue report (online payment allocations + counter invoice payments - refunds) (`report.read`)
+      operationId: getRevenueReport
+      tags:
+        - Reporting
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: groupBy
+          in: query
+          schema:
+            type: string
+            enum:
+              - day
+              - month
+              - quarter
+              - year
+            default: day
+      responses:
+        "200":
+          description: Realized net revenue report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevenueReport"
+        "403":
+          description: Forbidden
+        "422":
+          description: Validation error
+
+  /api/v1/reports/exports:
+    post:
+      summary: Export bounded revenue or occupancy report synchronously as UTF-8 BOM CSV (`report.export`)
+      operationId: exportReportCSV
+      tags:
+        - Reporting
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - reportType
+                - from
+                - to
+              properties:
+                reportType:
+                  type: string
+                  enum:
+                    - revenue
+                    - occupancy
+                from:
+                  type: string
+                  format: date
+                to:
+                  type: string
+                  format: date
+                groupBy:
+                  type: string
+                  enum:
+                    - day
+                    - month
+                    - quarter
+                    - year
+                period:
+                  type: string
+                  enum:
+                    - daily
+                    - weekly
+                    - monthly
+                    - quarterly
+                    - yearly
+      responses:
+        "200":
+          description: CSV file download (UTF-8 with BOM)
+          content:
+            text/csv:
+              schema:
+                type: string
+        "403":
+          description: Forbidden
+        "422":
+          description: Validation error
+
 components:
   securitySchemes:
     BearerAuth:
@@ -3221,3 +3321,85 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/DailyOccupancySnapshot"
+
+    ChannelRevenue:
+      type: object
+      required:
+        - wallet
+        - sepay
+        - cash
+        - bankTransfer
+      properties:
+        wallet:
+          type: string
+        sepay:
+          type: string
+        cash:
+          type: string
+        bankTransfer:
+          type: string
+
+    RevenueBucket:
+      type: object
+      required:
+        - periodKey
+        - grossCollected
+        - refunds
+        - netRevenue
+        - bookingFaceValue
+        - byChannel
+      properties:
+        periodKey:
+          type: string
+        grossCollected:
+          type: string
+        refunds:
+          type: string
+        netRevenue:
+          type: string
+        bookingFaceValue:
+          type: string
+        byChannel:
+          $ref: "#/components/schemas/ChannelRevenue"
+
+    RevenueReport:
+      type: object
+      required:
+        - from
+        - to
+        - groupBy
+        - timezone
+        - currency
+        - grossCollected
+        - refunds
+        - netRevenue
+        - bookingFaceValue
+        - byChannel
+        - breakdown
+      properties:
+        from:
+          type: string
+          format: date
+        to:
+          type: string
+          format: date
+        groupBy:
+          type: string
+        timezone:
+          type: string
+        currency:
+          type: string
+        grossCollected:
+          type: string
+        refunds:
+          type: string
+        netRevenue:
+          type: string
+        bookingFaceValue:
+          type: string
+        byChannel:
+          $ref: "#/components/schemas/ChannelRevenue"
+        breakdown:
+          type: array
+          items:
+            $ref: "#/components/schemas/RevenueBucket"

@@ -1,6 +1,7 @@
 package http
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -26,6 +27,8 @@ func NewHandler(svc *application.Service, authz rbacapp.Authorizer) *Handler {
 func (h *Handler) RegisterRoutes(api *gin.RouterGroup, authMiddleware gin.HandlerFunc) {
 	reports := api.Group("/reports", authMiddleware)
 	reports.GET("/occupancy", rbacapp.RequirePermission(h.authz, "report.read"), h.handleGetOccupancyReport)
+	reports.GET("/revenue", rbacapp.RequirePermission(h.authz, "report.read"), h.handleGetRevenueReport)
+	reports.POST("/exports", rbacapp.RequirePermission(h.authz, "report.export"), h.handleExportReport)
 }
 
 func (h *Handler) handleGetOccupancyReport(c *gin.Context) {
@@ -45,4 +48,60 @@ func (h *Handler) handleGetOccupancyReport(c *gin.Context) {
 		return
 	}
 	platformhttp.WriteJSON(c, http.StatusOK, report)
+}
+
+func (h *Handler) handleGetRevenueReport(c *gin.Context) {
+	principal, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	report, err := h.svc.GetRevenueReport(c.Request.Context(), principal, application.RevenueReportParams{
+		From:    c.Query("from"),
+		To:      c.Query("to"),
+		GroupBy: c.Query("groupBy"),
+	})
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, report)
+}
+
+type exportReportRequest struct {
+	ReportType string `json:"reportType"`
+	From       string `json:"from"`
+	To         string `json:"to"`
+	GroupBy    string `json:"groupBy"`
+	Period     string `json:"period"`
+}
+
+func (h *Handler) handleExportReport(c *gin.Context) {
+	principal, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	var req exportReportRequest
+	if err := platformhttp.DecodeJSON(c, &req); err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	res, err := h.svc.ExportReportCSV(c.Request.Context(), principal, application.ExportReportParams{
+		ReportType: req.ReportType,
+		From:       req.From,
+		To:         req.To,
+		GroupBy:    req.GroupBy,
+		Period:     req.Period,
+	})
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, res.Filename))
+	c.Data(http.StatusOK, res.ContentType, res.Data)
 }

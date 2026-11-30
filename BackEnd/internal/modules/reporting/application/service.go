@@ -25,6 +25,9 @@ type (
 	DailyOccupancySnapshot = domain.DailyOccupancySnapshot
 	OccupancyBucket        = domain.OccupancyBucket
 	OccupancyReport        = domain.OccupancyReport
+	ChannelRevenue         = domain.ChannelRevenue
+	RevenueBucket          = domain.RevenueBucket
+	RevenueReport          = domain.RevenueReport
 )
 
 // OccupancySnapshotScheduler defines the background 19:00 occupancy snapshot & backfill interface.
@@ -41,6 +44,7 @@ type Repository interface {
 	GetEarliestRoomCreatedAt(ctx context.Context) (*time.Time, error)
 	InsertDailyOccupancySnapshot(ctx context.Context, snap domain.DailyOccupancySnapshot) (bool, error)
 	ListDailyOccupancySnapshots(ctx context.Context, fromDate, toDate time.Time) ([]domain.DailyOccupancySnapshot, error)
+	QueryRevenueBuckets(ctx context.Context, fromTS, toExclusiveTS time.Time, timezone string, groupBy string) ([]domain.RevenueBucket, error)
 }
 
 // OccupancyReportParams defines inputs for GET /api/v1/reports/occupancy.
