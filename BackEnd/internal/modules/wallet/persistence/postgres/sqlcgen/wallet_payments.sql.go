@@ -14,6 +14,57 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+const claimExpiredPaymentIntents = `-- name: ClaimExpiredPaymentIntents :many
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+FROM payment_intents
+WHERE status = 'awaiting_bank_transfer'
+  AND expires_at <= $1
+ORDER BY expires_at ASC, id ASC
+LIMIT $2
+FOR UPDATE SKIP LOCKED
+`
+
+type ClaimExpiredPaymentIntentsParams struct {
+	ExpiresAt time.Time `json:"expires_at"`
+	Limit     int32     `json:"limit"`
+}
+
+func (q *Queries) ClaimExpiredPaymentIntents(ctx context.Context, arg ClaimExpiredPaymentIntentsParams) ([]PaymentIntent, error) {
+	rows, err := q.db.Query(ctx, claimExpiredPaymentIntents, arg.ExpiresAt, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PaymentIntent{}
+	for rows.Next() {
+		var i PaymentIntent
+		if err := rows.Scan(
+			&i.ID,
+			&i.CustomerID,
+			&i.BookingID,
+			&i.BookingGroupID,
+			&i.TotalAmount,
+			&i.WalletAmount,
+			&i.BankAmount,
+			&i.Currency,
+			&i.BankReference,
+			&i.Status,
+			&i.ExpiresAt,
+			&i.IdempotencyKey,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Version,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ensureWallet = `-- name: EnsureWallet :one
 INSERT INTO wallets (id, customer_id, currency, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $4)
@@ -43,6 +94,123 @@ func (q *Queries) EnsureWallet(ctx context.Context, arg EnsureWalletParams) (Wal
 		&i.AvailableBalance,
 		&i.HeldBalance,
 		&i.Currency,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Version,
+	)
+	return i, err
+}
+
+const findActivePaymentIntentsByBookingOrGroupForUpdate = `-- name: FindActivePaymentIntentsByBookingOrGroupForUpdate :many
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+FROM payment_intents
+WHERE status = 'awaiting_bank_transfer'
+  AND (
+      booking_id = $1
+      OR ($2::uuid IS NOT NULL AND booking_group_id = $2)
+  )
+ORDER BY id ASC
+FOR UPDATE
+`
+
+type FindActivePaymentIntentsByBookingOrGroupForUpdateParams struct {
+	BookingID      *uuid.UUID `json:"booking_id"`
+	BookingGroupID *uuid.UUID `json:"booking_group_id"`
+}
+
+func (q *Queries) FindActivePaymentIntentsByBookingOrGroupForUpdate(ctx context.Context, arg FindActivePaymentIntentsByBookingOrGroupForUpdateParams) ([]PaymentIntent, error) {
+	rows, err := q.db.Query(ctx, findActivePaymentIntentsByBookingOrGroupForUpdate, arg.BookingID, arg.BookingGroupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PaymentIntent{}
+	for rows.Next() {
+		var i PaymentIntent
+		if err := rows.Scan(
+			&i.ID,
+			&i.CustomerID,
+			&i.BookingID,
+			&i.BookingGroupID,
+			&i.TotalAmount,
+			&i.WalletAmount,
+			&i.BankAmount,
+			&i.Currency,
+			&i.BankReference,
+			&i.Status,
+			&i.ExpiresAt,
+			&i.IdempotencyKey,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Version,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getPaymentIntentByCustomerIdempotencyKey = `-- name: GetPaymentIntentByCustomerIdempotencyKey :one
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+FROM payment_intents
+WHERE customer_id = $1 AND idempotency_key = $2
+`
+
+type GetPaymentIntentByCustomerIdempotencyKeyParams struct {
+	CustomerID     uuid.UUID `json:"customer_id"`
+	IdempotencyKey string    `json:"idempotency_key"`
+}
+
+func (q *Queries) GetPaymentIntentByCustomerIdempotencyKey(ctx context.Context, arg GetPaymentIntentByCustomerIdempotencyKeyParams) (PaymentIntent, error) {
+	row := q.db.QueryRow(ctx, getPaymentIntentByCustomerIdempotencyKey, arg.CustomerID, arg.IdempotencyKey)
+	var i PaymentIntent
+	err := row.Scan(
+		&i.ID,
+		&i.CustomerID,
+		&i.BookingID,
+		&i.BookingGroupID,
+		&i.TotalAmount,
+		&i.WalletAmount,
+		&i.BankAmount,
+		&i.Currency,
+		&i.BankReference,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Version,
+	)
+	return i, err
+}
+
+const getPaymentIntentByIDForUpdate = `-- name: GetPaymentIntentByIDForUpdate :one
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+FROM payment_intents
+WHERE id = $1
+FOR UPDATE
+`
+
+func (q *Queries) GetPaymentIntentByIDForUpdate(ctx context.Context, id uuid.UUID) (PaymentIntent, error) {
+	row := q.db.QueryRow(ctx, getPaymentIntentByIDForUpdate, id)
+	var i PaymentIntent
+	err := row.Scan(
+		&i.ID,
+		&i.CustomerID,
+		&i.BookingID,
+		&i.BookingGroupID,
+		&i.TotalAmount,
+		&i.WalletAmount,
+		&i.BankAmount,
+		&i.Currency,
+		&i.BankReference,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.IdempotencyKey,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Version,
@@ -118,6 +286,29 @@ func (q *Queries) GetWalletByIDForUpdate(ctx context.Context, id uuid.UUID) (Wal
 	return i, err
 }
 
+const getWalletHoldByIntentIDForUpdate = `-- name: GetWalletHoldByIntentIDForUpdate :one
+SELECT id, wallet_id, payment_intent_id, amount, status, expires_at, created_at, updated_at
+FROM wallet_holds
+WHERE payment_intent_id = $1
+FOR UPDATE
+`
+
+func (q *Queries) GetWalletHoldByIntentIDForUpdate(ctx context.Context, paymentIntentID uuid.UUID) (WalletHold, error) {
+	row := q.db.QueryRow(ctx, getWalletHoldByIntentIDForUpdate, paymentIntentID)
+	var i WalletHold
+	err := row.Scan(
+		&i.ID,
+		&i.WalletID,
+		&i.PaymentIntentID,
+		&i.Amount,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getWalletLedgerEntryByIdempotencyKey = `-- name: GetWalletLedgerEntryByIdempotencyKey :one
 SELECT id, wallet_id, entry_type, amount, available_after, held_after, reference_type, reference_id, idempotency_key, note, created_by, created_at
 FROM wallet_ledger_entries
@@ -140,6 +331,183 @@ func (q *Queries) GetWalletLedgerEntryByIdempotencyKey(ctx context.Context, idem
 		&i.Note,
 		&i.CreatedBy,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const insertPaymentAllocation = `-- name: InsertPaymentAllocation :one
+INSERT INTO payment_allocations (
+    id,
+    payment_intent_id,
+    booking_id,
+    wallet_ledger_entry_id,
+    bank_receipt_id,
+    amount,
+    source,
+    settled_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8
+)
+RETURNING id, payment_intent_id, booking_id, wallet_ledger_entry_id, bank_receipt_id, amount, source, settled_at
+`
+
+type InsertPaymentAllocationParams struct {
+	ID                  uuid.UUID       `json:"id"`
+	PaymentIntentID     uuid.UUID       `json:"payment_intent_id"`
+	BookingID           uuid.UUID       `json:"booking_id"`
+	WalletLedgerEntryID *uuid.UUID      `json:"wallet_ledger_entry_id"`
+	BankReceiptID       *uuid.UUID      `json:"bank_receipt_id"`
+	Amount              decimal.Decimal `json:"amount"`
+	Source              string          `json:"source"`
+	SettledAt           time.Time       `json:"settled_at"`
+}
+
+func (q *Queries) InsertPaymentAllocation(ctx context.Context, arg InsertPaymentAllocationParams) (PaymentAllocation, error) {
+	row := q.db.QueryRow(ctx, insertPaymentAllocation,
+		arg.ID,
+		arg.PaymentIntentID,
+		arg.BookingID,
+		arg.WalletLedgerEntryID,
+		arg.BankReceiptID,
+		arg.Amount,
+		arg.Source,
+		arg.SettledAt,
+	)
+	var i PaymentAllocation
+	err := row.Scan(
+		&i.ID,
+		&i.PaymentIntentID,
+		&i.BookingID,
+		&i.WalletLedgerEntryID,
+		&i.BankReceiptID,
+		&i.Amount,
+		&i.Source,
+		&i.SettledAt,
+	)
+	return i, err
+}
+
+const insertPaymentIntent = `-- name: InsertPaymentIntent :one
+INSERT INTO payment_intents (
+    id,
+    customer_id,
+    booking_id,
+    booking_group_id,
+    total_amount,
+    wallet_amount,
+    bank_amount,
+    currency,
+    bank_reference,
+    status,
+    expires_at,
+    idempotency_key,
+    created_at,
+    updated_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13
+)
+RETURNING id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+`
+
+type InsertPaymentIntentParams struct {
+	ID             uuid.UUID       `json:"id"`
+	CustomerID     uuid.UUID       `json:"customer_id"`
+	BookingID      *uuid.UUID      `json:"booking_id"`
+	BookingGroupID *uuid.UUID      `json:"booking_group_id"`
+	TotalAmount    decimal.Decimal `json:"total_amount"`
+	WalletAmount   decimal.Decimal `json:"wallet_amount"`
+	BankAmount     decimal.Decimal `json:"bank_amount"`
+	Currency       string          `json:"currency"`
+	BankReference  pgtype.Text     `json:"bank_reference"`
+	Status         string          `json:"status"`
+	ExpiresAt      time.Time       `json:"expires_at"`
+	IdempotencyKey string          `json:"idempotency_key"`
+	CreatedAt      time.Time       `json:"created_at"`
+}
+
+func (q *Queries) InsertPaymentIntent(ctx context.Context, arg InsertPaymentIntentParams) (PaymentIntent, error) {
+	row := q.db.QueryRow(ctx, insertPaymentIntent,
+		arg.ID,
+		arg.CustomerID,
+		arg.BookingID,
+		arg.BookingGroupID,
+		arg.TotalAmount,
+		arg.WalletAmount,
+		arg.BankAmount,
+		arg.Currency,
+		arg.BankReference,
+		arg.Status,
+		arg.ExpiresAt,
+		arg.IdempotencyKey,
+		arg.CreatedAt,
+	)
+	var i PaymentIntent
+	err := row.Scan(
+		&i.ID,
+		&i.CustomerID,
+		&i.BookingID,
+		&i.BookingGroupID,
+		&i.TotalAmount,
+		&i.WalletAmount,
+		&i.BankAmount,
+		&i.Currency,
+		&i.BankReference,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Version,
+	)
+	return i, err
+}
+
+const insertWalletHold = `-- name: InsertWalletHold :one
+INSERT INTO wallet_holds (
+    id,
+    wallet_id,
+    payment_intent_id,
+    amount,
+    status,
+    expires_at,
+    created_at,
+    updated_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $7
+)
+RETURNING id, wallet_id, payment_intent_id, amount, status, expires_at, created_at, updated_at
+`
+
+type InsertWalletHoldParams struct {
+	ID              uuid.UUID       `json:"id"`
+	WalletID        uuid.UUID       `json:"wallet_id"`
+	PaymentIntentID uuid.UUID       `json:"payment_intent_id"`
+	Amount          decimal.Decimal `json:"amount"`
+	Status          string          `json:"status"`
+	ExpiresAt       time.Time       `json:"expires_at"`
+	CreatedAt       time.Time       `json:"created_at"`
+}
+
+func (q *Queries) InsertWalletHold(ctx context.Context, arg InsertWalletHoldParams) (WalletHold, error) {
+	row := q.db.QueryRow(ctx, insertWalletHold,
+		arg.ID,
+		arg.WalletID,
+		arg.PaymentIntentID,
+		arg.Amount,
+		arg.Status,
+		arg.ExpiresAt,
+		arg.CreatedAt,
+	)
+	var i WalletHold
+	err := row.Scan(
+		&i.ID,
+		&i.WalletID,
+		&i.PaymentIntentID,
+		&i.Amount,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -212,6 +580,42 @@ func (q *Queries) InsertWalletLedgerEntry(ctx context.Context, arg InsertWalletL
 	return i, err
 }
 
+const listPaymentAllocationsByIntentID = `-- name: ListPaymentAllocationsByIntentID :many
+SELECT id, payment_intent_id, booking_id, wallet_ledger_entry_id, bank_receipt_id, amount, source, settled_at
+FROM payment_allocations
+WHERE payment_intent_id = $1
+ORDER BY settled_at ASC, id ASC
+`
+
+func (q *Queries) ListPaymentAllocationsByIntentID(ctx context.Context, paymentIntentID uuid.UUID) ([]PaymentAllocation, error) {
+	rows, err := q.db.Query(ctx, listPaymentAllocationsByIntentID, paymentIntentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PaymentAllocation{}
+	for rows.Next() {
+		var i PaymentAllocation
+		if err := rows.Scan(
+			&i.ID,
+			&i.PaymentIntentID,
+			&i.BookingID,
+			&i.WalletLedgerEntryID,
+			&i.BankReceiptID,
+			&i.Amount,
+			&i.Source,
+			&i.SettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWalletLedgerEntries = `-- name: ListWalletLedgerEntries :many
 SELECT id, wallet_id, entry_type, amount, available_after, held_after, reference_type, reference_id, idempotency_key, note, created_by, created_at
 FROM wallet_ledger_entries
@@ -278,6 +682,44 @@ func (q *Queries) ListWalletLedgerEntries(ctx context.Context, arg ListWalletLed
 	return items, nil
 }
 
+const updatePaymentIntentStatus = `-- name: UpdatePaymentIntentStatus :one
+UPDATE payment_intents
+SET status     = $2,
+    updated_at = $3,
+    version    = version + 1
+WHERE id = $1
+RETURNING id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+`
+
+type UpdatePaymentIntentStatusParams struct {
+	ID        uuid.UUID `json:"id"`
+	Status    string    `json:"status"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (q *Queries) UpdatePaymentIntentStatus(ctx context.Context, arg UpdatePaymentIntentStatusParams) (PaymentIntent, error) {
+	row := q.db.QueryRow(ctx, updatePaymentIntentStatus, arg.ID, arg.Status, arg.UpdatedAt)
+	var i PaymentIntent
+	err := row.Scan(
+		&i.ID,
+		&i.CustomerID,
+		&i.BookingID,
+		&i.BookingGroupID,
+		&i.TotalAmount,
+		&i.WalletAmount,
+		&i.BankAmount,
+		&i.Currency,
+		&i.BankReference,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Version,
+	)
+	return i, err
+}
+
 const updateWalletBalances = `-- name: UpdateWalletBalances :one
 UPDATE wallets
 SET available_balance = $2,
@@ -312,6 +754,36 @@ func (q *Queries) UpdateWalletBalances(ctx context.Context, arg UpdateWalletBala
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Version,
+	)
+	return i, err
+}
+
+const updateWalletHoldStatus = `-- name: UpdateWalletHoldStatus :one
+UPDATE wallet_holds
+SET status     = $2,
+    updated_at = $3
+WHERE id = $1
+RETURNING id, wallet_id, payment_intent_id, amount, status, expires_at, created_at, updated_at
+`
+
+type UpdateWalletHoldStatusParams struct {
+	ID        uuid.UUID `json:"id"`
+	Status    string    `json:"status"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (q *Queries) UpdateWalletHoldStatus(ctx context.Context, arg UpdateWalletHoldStatusParams) (WalletHold, error) {
+	row := q.db.QueryRow(ctx, updateWalletHoldStatus, arg.ID, arg.Status, arg.UpdatedAt)
+	var i WalletHold
+	err := row.Scan(
+		&i.ID,
+		&i.WalletID,
+		&i.PaymentIntentID,
+		&i.Amount,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }

@@ -1867,6 +1867,49 @@ paths:
         "409":
           description: Insufficient wallet balance (`insufficient_wallet_balance`)
 
+  /api/v1/payment-intents:
+    post:
+      summary: Create a payment intent for a single booking or booking group (wallet-only, bank-only, or split)
+      operationId: createPaymentIntent
+      tags:
+        - Payments
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        "201":
+          description: Payment intent created (or immediately paid & confirmed for wallet-only)
+        "200":
+          description: Idempotent replay of existing payment intent
+        "409":
+          description: Conflict (booking not pending, active intent exists, or insufficient wallet balance)
+
+  /api/v1/payment-intents/{id}/cancel:
+    post:
+      summary: Cancel an awaiting_bank_transfer payment intent and release any held wallet balance
+      operationId: cancelPaymentIntent
+      tags:
+        - Payments
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Payment intent cancelled and wallet hold released
+        "409":
+          description: Payment intent cannot be cancelled in its current status
+
 components:
   securitySchemes:
     BearerAuth:

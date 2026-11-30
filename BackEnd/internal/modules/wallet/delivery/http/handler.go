@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	rbacapp "github.com/trandinh0506/hotel-management/backend/internal/modules/rbac/application"
 	walletapp "github.com/trandinh0506/hotel-management/backend/internal/modules/wallet/application"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/apperror"
@@ -38,6 +39,8 @@ func (h *Handler) RegisterRoutes(api *gin.RouterGroup, authMiddleware gin.Handle
 		authed.GET("/wallet/ledger", h.handleListWalletLedger)
 		authed.POST("/wallet/deposits", h.handleManualDeposit)
 		authed.POST("/wallet/withdrawals", h.handleWithdrawDemo)
+		authed.POST("/payment-intents", h.handleCreatePaymentIntent)
+		authed.POST("/payment-intents/:id/cancel", h.handleCancelPaymentIntent)
 	}
 }
 
@@ -204,6 +207,106 @@ func (h *Handler) handleWithdrawDemo(c *gin.Context) {
 		status = http.StatusOK
 	}
 	platformhttp.WriteJSON(c, status, res)
+}
+
+type createPaymentIntentRequest struct {
+	BookingID      string `json:"bookingId"`
+	BookingGroupID string `json:"bookingGroupId"`
+	WalletAmount   string `json:"walletAmount"`
+}
+
+func (h *Handler) handleCreatePaymentIntent(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	var req createPaymentIntentRequest
+	if err := platformhttp.DecodeJSON(c, &req); err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	var bookingID *uuid.UUID
+	if raw := strings.TrimSpace(req.BookingID); raw != "" {
+		parsed, err := uuid.Parse(raw)
+		if err != nil {
+			platformhttp.WriteError(c, apperror.Validation("invalid bookingId", apperror.FieldError{
+				Field:   "bookingId",
+				Message: "must be a valid UUID",
+			}))
+			return
+		}
+		bookingID = &parsed
+	}
+
+	var groupID *uuid.UUID
+	if raw := strings.TrimSpace(req.BookingGroupID); raw != "" {
+		parsed, err := uuid.Parse(raw)
+		if err != nil {
+			platformhttp.WriteError(c, apperror.Validation("invalid bookingGroupId", apperror.FieldError{
+				Field:   "bookingGroupId",
+				Message: "must be a valid UUID",
+			}))
+			return
+		}
+		groupID = &parsed
+	}
+
+	walletAmount := decimal.Zero
+	if raw := strings.TrimSpace(req.WalletAmount); raw != "" {
+		parsed, err := money.Parse(raw)
+		if err != nil {
+			platformhttp.WriteError(c, apperror.Validation("invalid walletAmount", apperror.FieldError{
+				Field:   "walletAmount",
+				Message: err.Error(),
+			}))
+			return
+		}
+		walletAmount = parsed
+	}
+
+	res, err := h.service.CreatePaymentIntent(c.Request.Context(), actor, walletapp.CreatePaymentIntentParams{
+		BookingID:      bookingID,
+		BookingGroupID: groupID,
+		WalletAmount:   walletAmount,
+		IdempotencyKey: platformhttp.IdempotencyKey(c),
+	})
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	status := http.StatusCreated
+	if res.Replayed {
+		status = http.StatusOK
+	}
+	platformhttp.WriteJSON(c, status, res)
+}
+
+func (h *Handler) handleCancelPaymentIntent(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	intentID, err := uuid.Parse(strings.TrimSpace(c.Param("id")))
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid payment intent id", apperror.FieldError{
+			Field:   "id",
+			Message: "must be a valid UUID",
+		}))
+		return
+	}
+
+	intent, err := h.service.CancelPaymentIntent(c.Request.Context(), actor, intentID)
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, intent)
 }
 
 func parseOptionalUUIDQuery(c *gin.Context, param string) (*uuid.UUID, error) {

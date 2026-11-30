@@ -107,6 +107,7 @@ func setupWalletTestEnv(t *testing.T) *walletTestEnv {
 			ReceivingAccount: "0123456789",
 		})
 	peopleSvc.SetWalletProvisionerHook(walletSvc)
+	bookingSvc.SetLifecycleHook(walletSvc)
 
 	principals := make(map[string]auth.Principal)
 	authMiddleware := func(c *gin.Context) {
@@ -528,4 +529,173 @@ func TestManualDepositAndSimulatedWithdrawalConcurrency(t *testing.T) {
 	finalWallet, err := env.walletRepo.GetWalletByCustomerID(context.Background(), aliceCID)
 	require.NoError(t, err)
 	require.True(t, finalWallet.AvailableBalance.Equal(decimal.NewFromInt(200000)), "final balance must be 200000, got %s", finalWallet.AvailableBalance.String())
+}
+
+func TestPaymentIntentsWalletOnlySplitCancelExpiryAndGroupHook(t *testing.T) {
+	env := setupWalletTestEnv(t)
+	ctx := context.Background()
+
+	aliceUID, aliceCID := env.seedUserAndCustomer(t, "Alice", "alice-pi@example.com", true)
+	accUID := env.seedStaff(t, "Accountant", "acc-pi@hotel.local", "wallet.deposit", "payment.record")
+	env.principals["alice"] = auth.Principal{UserID: aliceUID, Kind: "customer"}
+	env.principals["acc"] = auth.Principal{UserID: accUID, Kind: "staff"}
+
+	// Top up Alice with 5,000,000 VND.
+	_, err := env.walletSvc.ManualDeposit(ctx, env.principals["acc"], walletapp.ManualDepositParams{
+		CustomerID:     aliceCID,
+		Amount:         decimal.NewFromInt(5000000),
+		Note:           "initial funding",
+		IdempotencyKey: "seed-fund-1",
+	})
+	require.NoError(t, err)
+
+	// 1. Wallet-only for 3-room group booking (3 x 1,000,000 = 3,000,000 VND).
+	groupID := uuid.New()
+	_, err = env.pool.Exec(ctx, `
+		INSERT INTO booking_groups (id, reference_code, customer_id, status, idempotency_key)
+		VALUES ($1, 'GRP-WAL01', $2, 'pending', 'grp-wal-1')
+	`, groupID, aliceCID)
+	require.NoError(t, err)
+
+	child1 := env.seedPendingBooking(t, aliceCID, &groupID, decimal.NewFromInt(1000000))
+	child2 := env.seedPendingBooking(t, aliceCID, &groupID, decimal.NewFromInt(1000000))
+	child3 := env.seedPendingBooking(t, aliceCID, &groupID, decimal.NewFromInt(1000000))
+
+	reqBody := fmt.Sprintf(`{"bookingGroupId":"%s","walletAmount":"3000000.00"}`, groupID)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/payment-intents", bytes.NewBufferString(reqBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Auth", "alice")
+	req.Header.Set("Idempotency-Key", "pi-grp-wal-1")
+	rec := httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+
+	var grpRes walletapp.PaymentIntentResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &grpRes))
+	require.Equal(t, domain.PaymentIntentStatusPaid, grpRes.Intent.Status)
+	require.Len(t, grpRes.Allocations, 3)
+
+	// Verify wallet balance = 2,000,000 and all 3 children + group are confirmed.
+	w, err := env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.NoError(t, err)
+	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(2000000)))
+	require.True(t, w.HeldBalance.Equal(decimal.Zero))
+
+	for _, cid := range []uuid.UUID{child1, child2, child3} {
+		b, err := env.bookingSvc.GetBookingByID(ctx, cid)
+		require.NoError(t, err)
+		require.Equal(t, bookingapp.BookingStatus("confirmed"), b.Status)
+	}
+	var grpStatus string
+	require.NoError(t, env.pool.QueryRow(ctx, `SELECT status FROM booking_groups WHERE id = $1`, groupID).Scan(&grpStatus))
+	require.Equal(t, "confirmed", grpStatus)
+
+	// 2. Split payment for a single booking (total 1,500,000: wallet 500,000 + bank 1,000,000) -> cancel -> funds restored.
+	singleBk := env.seedPendingBooking(t, aliceCID, nil, decimal.NewFromInt(1500000))
+	reqBody = fmt.Sprintf(`{"bookingId":"%s","walletAmount":"500000.00"}`, singleBk)
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/payment-intents", bytes.NewBufferString(reqBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Auth", "alice")
+	req.Header.Set("Idempotency-Key", "pi-split-1")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+
+	var splitRes walletapp.PaymentIntentResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &splitRes))
+	require.Equal(t, domain.PaymentIntentStatusAwaitingBankTransfer, splitRes.Intent.Status)
+	require.True(t, splitRes.Intent.WalletAmount.Equal(decimal.NewFromInt(500000)))
+	require.True(t, splitRes.Intent.BankAmount.Equal(decimal.NewFromInt(1000000)))
+	require.Regexp(t, `^HMS[A-Z0-9]{10}$`, splitRes.Intent.BankReference)
+	require.Equal(t, "0123456789", splitRes.Intent.ReceivingAccount)
+
+	// Creating a 2nd intent while 1st is awaiting_bank_transfer -> 409.
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/payment-intents", bytes.NewBufferString(reqBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Auth", "alice")
+	req.Header.Set("Idempotency-Key", "pi-split-dup-active")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusConflict, rec.Code)
+
+	// Wallet has 1,500,000 available and 500,000 held.
+	w, err = env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.NoError(t, err)
+	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(1500000)))
+	require.True(t, w.HeldBalance.Equal(decimal.NewFromInt(500000)))
+
+	// Cancel split intent -> held returns to 0, available back to 2,000,000.
+	req = httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/payment-intents/%s/cancel", splitRes.Intent.ID), nil)
+	req.Header.Set("X-Test-Auth", "alice")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	w, err = env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.NoError(t, err)
+	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(2000000)))
+	require.True(t, w.HeldBalance.Equal(decimal.Zero))
+
+	// 3. Expiry worker releases wallet hold when intent expires.
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/payment-intents", bytes.NewBufferString(reqBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Auth", "alice")
+	req.Header.Set("Idempotency-Key", "pi-split-exp")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusCreated, rec.Code)
+
+	w, _ = env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.True(t, w.HeldBalance.Equal(decimal.NewFromInt(500000)))
+
+	// Advance clock by 20 minutes and run expiry scanner.
+	env.clk.Advance(20 * time.Minute)
+	expiredCount, err := env.walletSvc.ScanAndExpireIntentsOnce(ctx, 20)
+	require.NoError(t, err)
+	require.Equal(t, 1, expiredCount)
+
+	w, _ = env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(2000000)))
+	require.True(t, w.HeldBalance.Equal(decimal.Zero))
+
+	// 4. Cancelling 1 child booking in a group with an active split intent automatically cancels the group intent & releases wallet hold.
+	group2ID := uuid.New()
+	_, err = env.pool.Exec(ctx, `
+		INSERT INTO booking_groups (id, reference_code, customer_id, status, idempotency_key)
+		VALUES ($1, 'GRP-HOOK1', $2, 'pending', 'grp-hook-1')
+	`, group2ID, aliceCID)
+	require.NoError(t, err)
+
+	// Re-seed pending bookings with fresh expiry relative to advanced clock.
+	g2c1 := env.seedPendingBooking(t, aliceCID, &group2ID, decimal.NewFromInt(1000000))
+	_ = env.seedPendingBooking(t, aliceCID, &group2ID, decimal.NewFromInt(1000000))
+
+	g2Body := fmt.Sprintf(`{"bookingGroupId":"%s","walletAmount":"400000.00"}`, group2ID)
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/payment-intents", bytes.NewBufferString(g2Body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Auth", "alice")
+	req.Header.Set("Idempotency-Key", "pi-grp-hook-1")
+	rec = httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+
+	var g2IntentRes walletapp.PaymentIntentResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &g2IntentRes))
+	w, _ = env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.True(t, w.HeldBalance.Equal(decimal.NewFromInt(400000)))
+
+	// Cancel child 1 via bookingSvc -> lifecycle hook cancels group payment intent and releases hold.
+	_, err = env.bookingSvc.CancelBooking(ctx, env.principals["alice"], bookingapp.CancelBookingParams{
+		BookingID: g2c1,
+		Reason:    "changed plans",
+	})
+	require.NoError(t, err)
+
+	w, _ = env.walletRepo.GetWalletByCustomerID(ctx, aliceCID)
+	require.True(t, w.AvailableBalance.Equal(decimal.NewFromInt(2000000)))
+	require.True(t, w.HeldBalance.Equal(decimal.Zero))
+
+	var piStatus string
+	require.NoError(t, env.pool.QueryRow(ctx, `SELECT status FROM payment_intents WHERE id = $1`, g2IntentRes.Intent.ID).Scan(&piStatus))
+	require.Equal(t, "cancelled", piStatus)
 }

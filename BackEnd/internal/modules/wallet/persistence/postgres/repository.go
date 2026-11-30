@@ -184,6 +184,219 @@ func (r *Repository) ListWalletLedgerEntries(
 	return items, nextCursor, nil
 }
 
+// InsertPaymentIntent inserts a new payment intent row.
+func (r *Repository) InsertPaymentIntent(ctx context.Context, intent domain.PaymentIntent) (domain.PaymentIntent, error) {
+	row, err := r.queries(ctx).InsertPaymentIntent(ctx, sqlcgen.InsertPaymentIntentParams{
+		ID:             intent.ID,
+		CustomerID:     intent.CustomerID,
+		BookingID:      intent.BookingID,
+		BookingGroupID: intent.BookingGroupID,
+		TotalAmount:    intent.TotalAmount,
+		WalletAmount:   intent.WalletAmount,
+		BankAmount:     intent.BankAmount,
+		Currency:       intent.Currency,
+		BankReference:  toPGText(intent.BankReference),
+		Status:         string(intent.Status),
+		ExpiresAt:      intent.ExpiresAt,
+		IdempotencyKey: intent.IdempotencyKey,
+		CreatedAt:      intent.CreatedAt,
+	})
+	if err != nil {
+		return domain.PaymentIntent{}, db.MapPgError(err)
+	}
+	return toDomainPaymentIntent(row), nil
+}
+
+// GetPaymentIntentByIDForUpdate locks and returns a payment intent by ID.
+func (r *Repository) GetPaymentIntentByIDForUpdate(ctx context.Context, id uuid.UUID) (domain.PaymentIntent, error) {
+	row, err := r.queries(ctx).GetPaymentIntentByIDForUpdate(ctx, id)
+	if err != nil {
+		return domain.PaymentIntent{}, db.MapPgError(err)
+	}
+	return toDomainPaymentIntent(row), nil
+}
+
+// GetPaymentIntentByCustomerIdempotencyKey looks up an existing payment intent by (customer_id, idempotency_key).
+func (r *Repository) GetPaymentIntentByCustomerIdempotencyKey(ctx context.Context, customerID uuid.UUID, key string) (*domain.PaymentIntent, error) {
+	row, err := r.queries(ctx).GetPaymentIntentByCustomerIdempotencyKey(ctx, sqlcgen.GetPaymentIntentByCustomerIdempotencyKeyParams{
+		CustomerID:     customerID,
+		IdempotencyKey: key,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, db.MapPgError(err)
+	}
+	intent := toDomainPaymentIntent(row)
+	return &intent, nil
+}
+
+// FindActivePaymentIntentsByBookingOrGroupForUpdate locks active awaiting_bank_transfer intents for a booking or its group.
+func (r *Repository) FindActivePaymentIntentsByBookingOrGroupForUpdate(ctx context.Context, bookingID uuid.UUID, bookingGroupID *uuid.UUID) ([]domain.PaymentIntent, error) {
+	rows, err := r.queries(ctx).FindActivePaymentIntentsByBookingOrGroupForUpdate(ctx, sqlcgen.FindActivePaymentIntentsByBookingOrGroupForUpdateParams{
+		BookingID:      &bookingID,
+		BookingGroupID: bookingGroupID,
+	})
+	if err != nil {
+		return nil, db.MapPgError(err)
+	}
+	res := make([]domain.PaymentIntent, 0, len(rows))
+	for _, row := range rows {
+		res = append(res, toDomainPaymentIntent(row))
+	}
+	return res, nil
+}
+
+// ClaimExpiredPaymentIntents locks up to limit expired awaiting_bank_transfer intents using SKIP LOCKED.
+func (r *Repository) ClaimExpiredPaymentIntents(ctx context.Context, now time.Time, limit int) ([]domain.PaymentIntent, error) {
+	rows, err := r.queries(ctx).ClaimExpiredPaymentIntents(ctx, sqlcgen.ClaimExpiredPaymentIntentsParams{
+		ExpiresAt: now,
+		Limit:     int32(limit),
+	})
+	if err != nil {
+		return nil, db.MapPgError(err)
+	}
+	res := make([]domain.PaymentIntent, 0, len(rows))
+	for _, row := range rows {
+		res = append(res, toDomainPaymentIntent(row))
+	}
+	return res, nil
+}
+
+// UpdatePaymentIntentStatus transitions a payment intent's status.
+func (r *Repository) UpdatePaymentIntentStatus(ctx context.Context, id uuid.UUID, status domain.PaymentIntentStatus, now time.Time) (domain.PaymentIntent, error) {
+	row, err := r.queries(ctx).UpdatePaymentIntentStatus(ctx, sqlcgen.UpdatePaymentIntentStatusParams{
+		ID:        id,
+		Status:    string(status),
+		UpdatedAt: now,
+	})
+	if err != nil {
+		return domain.PaymentIntent{}, db.MapPgError(err)
+	}
+	return toDomainPaymentIntent(row), nil
+}
+
+// InsertWalletHold inserts a wallet hold row for a split payment intent.
+func (r *Repository) InsertWalletHold(ctx context.Context, hold domain.WalletHold) (domain.WalletHold, error) {
+	row, err := r.queries(ctx).InsertWalletHold(ctx, sqlcgen.InsertWalletHoldParams{
+		ID:              hold.ID,
+		WalletID:        hold.WalletID,
+		PaymentIntentID: hold.PaymentIntentID,
+		Amount:          hold.Amount,
+		Status:          string(hold.Status),
+		ExpiresAt:       hold.ExpiresAt,
+		CreatedAt:       hold.CreatedAt,
+	})
+	if err != nil {
+		return domain.WalletHold{}, db.MapPgError(err)
+	}
+	return toDomainWalletHold(row), nil
+}
+
+// GetWalletHoldByIntentIDForUpdate locks and returns the wallet hold for an intent, or (nil, nil) if none exists.
+func (r *Repository) GetWalletHoldByIntentIDForUpdate(ctx context.Context, intentID uuid.UUID) (*domain.WalletHold, error) {
+	row, err := r.queries(ctx).GetWalletHoldByIntentIDForUpdate(ctx, intentID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, db.MapPgError(err)
+	}
+	h := toDomainWalletHold(row)
+	return &h, nil
+}
+
+// UpdateWalletHoldStatus updates a wallet hold's status.
+func (r *Repository) UpdateWalletHoldStatus(ctx context.Context, id uuid.UUID, status domain.WalletHoldStatus, now time.Time) (domain.WalletHold, error) {
+	row, err := r.queries(ctx).UpdateWalletHoldStatus(ctx, sqlcgen.UpdateWalletHoldStatusParams{
+		ID:        id,
+		Status:    string(status),
+		UpdatedAt: now,
+	})
+	if err != nil {
+		return domain.WalletHold{}, db.MapPgError(err)
+	}
+	return toDomainWalletHold(row), nil
+}
+
+// InsertPaymentAllocation records a per-booking payment allocation.
+func (r *Repository) InsertPaymentAllocation(ctx context.Context, alloc domain.PaymentAllocation) (domain.PaymentAllocation, error) {
+	row, err := r.queries(ctx).InsertPaymentAllocation(ctx, sqlcgen.InsertPaymentAllocationParams{
+		ID:                  alloc.ID,
+		PaymentIntentID:     alloc.PaymentIntentID,
+		BookingID:           alloc.BookingID,
+		WalletLedgerEntryID: alloc.WalletLedgerEntryID,
+		BankReceiptID:       alloc.BankReceiptID,
+		Amount:              alloc.Amount,
+		Source:              string(alloc.Source),
+		SettledAt:           alloc.SettledAt,
+	})
+	if err != nil {
+		return domain.PaymentAllocation{}, db.MapPgError(err)
+	}
+	return toDomainPaymentAllocation(row), nil
+}
+
+// ListPaymentAllocationsByIntentID lists all per-booking allocations belonging to a payment intent.
+func (r *Repository) ListPaymentAllocationsByIntentID(ctx context.Context, intentID uuid.UUID) ([]domain.PaymentAllocation, error) {
+	rows, err := r.queries(ctx).ListPaymentAllocationsByIntentID(ctx, intentID)
+	if err != nil {
+		return nil, db.MapPgError(err)
+	}
+	res := make([]domain.PaymentAllocation, 0, len(rows))
+	for _, row := range rows {
+		res = append(res, toDomainPaymentAllocation(row))
+	}
+	return res, nil
+}
+
+func toDomainPaymentIntent(row sqlcgen.PaymentIntent) domain.PaymentIntent {
+	return domain.PaymentIntent{
+		ID:             row.ID,
+		CustomerID:     row.CustomerID,
+		BookingID:      row.BookingID,
+		BookingGroupID: row.BookingGroupID,
+		TotalAmount:    row.TotalAmount,
+		WalletAmount:   row.WalletAmount,
+		BankAmount:     row.BankAmount,
+		Currency:       strings.TrimSpace(row.Currency),
+		BankReference:  fromPGText(row.BankReference),
+		Status:         domain.PaymentIntentStatus(row.Status),
+		ExpiresAt:      row.ExpiresAt,
+		IdempotencyKey: row.IdempotencyKey,
+		CreatedAt:      row.CreatedAt,
+		UpdatedAt:      row.UpdatedAt,
+		Version:        int(row.Version),
+	}
+}
+
+func toDomainWalletHold(row sqlcgen.WalletHold) domain.WalletHold {
+	return domain.WalletHold{
+		ID:              row.ID,
+		WalletID:        row.WalletID,
+		PaymentIntentID: row.PaymentIntentID,
+		Amount:          row.Amount,
+		Status:          domain.WalletHoldStatus(row.Status),
+		ExpiresAt:       row.ExpiresAt,
+		CreatedAt:       row.CreatedAt,
+		UpdatedAt:       row.UpdatedAt,
+	}
+}
+
+func toDomainPaymentAllocation(row sqlcgen.PaymentAllocation) domain.PaymentAllocation {
+	return domain.PaymentAllocation{
+		ID:                  row.ID,
+		PaymentIntentID:     row.PaymentIntentID,
+		BookingID:           row.BookingID,
+		WalletLedgerEntryID: row.WalletLedgerEntryID,
+		BankReceiptID:       row.BankReceiptID,
+		Amount:              row.Amount,
+		Source:              domain.AllocationSource(row.Source),
+		SettledAt:           row.SettledAt,
+	}
+}
+
 func toDomainWallet(row sqlcgen.Wallet) domain.Wallet {
 	return domain.Wallet{
 		ID:               row.ID,

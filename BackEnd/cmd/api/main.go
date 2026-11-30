@@ -186,6 +186,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		}).
 		WithLogger(logger)
 	peopleSvc.SetWalletProvisionerHook(walletSvc)
+	bookingSvc.SetLifecycleHook(walletSvc)
 	outboxWorker.Register(mediaapp.EventMediaObjectDeleteRequested, mediaSvc.HandleObjectDeleteRequested)
 
 	workerWG.Add(1)
@@ -204,6 +205,12 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	go func() {
 		defer workerWG.Done()
 		bookingSvc.RunReconciler(workerCtx, 90*time.Second)
+	}()
+
+	workerWG.Add(1)
+	go func() {
+		defer workerWG.Done()
+		walletSvc.RunIntentExpiryWorker(workerCtx, 10*time.Second)
 	}()
 
 	authMiddleware := auth.AuthenticatorMiddleware(tokenManager, identitySvc)

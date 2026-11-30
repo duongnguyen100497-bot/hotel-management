@@ -68,3 +68,112 @@ WHERE wallet_id = sqlc.arg(wallet_id)
   )
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg(page_limit);
+
+-- name: InsertPaymentIntent :one
+INSERT INTO payment_intents (
+    id,
+    customer_id,
+    booking_id,
+    booking_group_id,
+    total_amount,
+    wallet_amount,
+    bank_amount,
+    currency,
+    bank_reference,
+    status,
+    expires_at,
+    idempotency_key,
+    created_at,
+    updated_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13
+)
+RETURNING id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version;
+
+-- name: GetPaymentIntentByIDForUpdate :one
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+FROM payment_intents
+WHERE id = $1
+FOR UPDATE;
+
+-- name: GetPaymentIntentByCustomerIdempotencyKey :one
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+FROM payment_intents
+WHERE customer_id = $1 AND idempotency_key = $2;
+
+-- name: FindActivePaymentIntentsByBookingOrGroupForUpdate :many
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+FROM payment_intents
+WHERE status = 'awaiting_bank_transfer'
+  AND (
+      booking_id = sqlc.arg(booking_id)
+      OR (sqlc.narg(booking_group_id)::uuid IS NOT NULL AND booking_group_id = sqlc.narg(booking_group_id))
+  )
+ORDER BY id ASC
+FOR UPDATE;
+
+-- name: ClaimExpiredPaymentIntents :many
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+FROM payment_intents
+WHERE status = 'awaiting_bank_transfer'
+  AND expires_at <= $1
+ORDER BY expires_at ASC, id ASC
+LIMIT $2
+FOR UPDATE SKIP LOCKED;
+
+-- name: UpdatePaymentIntentStatus :one
+UPDATE payment_intents
+SET status     = $2,
+    updated_at = $3,
+    version    = version + 1
+WHERE id = $1
+RETURNING id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version;
+
+-- name: InsertWalletHold :one
+INSERT INTO wallet_holds (
+    id,
+    wallet_id,
+    payment_intent_id,
+    amount,
+    status,
+    expires_at,
+    created_at,
+    updated_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $7
+)
+RETURNING id, wallet_id, payment_intent_id, amount, status, expires_at, created_at, updated_at;
+
+-- name: GetWalletHoldByIntentIDForUpdate :one
+SELECT id, wallet_id, payment_intent_id, amount, status, expires_at, created_at, updated_at
+FROM wallet_holds
+WHERE payment_intent_id = $1
+FOR UPDATE;
+
+-- name: UpdateWalletHoldStatus :one
+UPDATE wallet_holds
+SET status     = $2,
+    updated_at = $3
+WHERE id = $1
+RETURNING id, wallet_id, payment_intent_id, amount, status, expires_at, created_at, updated_at;
+
+-- name: InsertPaymentAllocation :one
+INSERT INTO payment_allocations (
+    id,
+    payment_intent_id,
+    booking_id,
+    wallet_ledger_entry_id,
+    bank_receipt_id,
+    amount,
+    source,
+    settled_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8
+)
+RETURNING id, payment_intent_id, booking_id, wallet_ledger_entry_id, bank_receipt_id, amount, source, settled_at;
+
+-- name: ListPaymentAllocationsByIntentID :many
+SELECT id, payment_intent_id, booking_id, wallet_ledger_entry_id, bank_receipt_id, amount, source, settled_at
+FROM payment_allocations
+WHERE payment_intent_id = $1
+ORDER BY settled_at ASC, id ASC;

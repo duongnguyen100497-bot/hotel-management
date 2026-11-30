@@ -54,6 +54,20 @@ type Repository interface {
 	InsertWalletLedgerEntry(ctx context.Context, entry domain.LedgerEntry) (domain.LedgerEntry, error)
 	GetWalletLedgerEntryByIdempotencyKey(ctx context.Context, key string) (*domain.LedgerEntry, error)
 	ListWalletLedgerEntries(ctx context.Context, walletID uuid.UUID, entryType string, fromAt, toAt *time.Time, cursor string, limit int) ([]domain.LedgerEntry, *string, error)
+
+	InsertPaymentIntent(ctx context.Context, intent domain.PaymentIntent) (domain.PaymentIntent, error)
+	GetPaymentIntentByIDForUpdate(ctx context.Context, id uuid.UUID) (domain.PaymentIntent, error)
+	GetPaymentIntentByCustomerIdempotencyKey(ctx context.Context, customerID uuid.UUID, key string) (*domain.PaymentIntent, error)
+	FindActivePaymentIntentsByBookingOrGroupForUpdate(ctx context.Context, bookingID uuid.UUID, bookingGroupID *uuid.UUID) ([]domain.PaymentIntent, error)
+	ClaimExpiredPaymentIntents(ctx context.Context, now time.Time, limit int) ([]domain.PaymentIntent, error)
+	UpdatePaymentIntentStatus(ctx context.Context, id uuid.UUID, status domain.PaymentIntentStatus, now time.Time) (domain.PaymentIntent, error)
+
+	InsertWalletHold(ctx context.Context, hold domain.WalletHold) (domain.WalletHold, error)
+	GetWalletHoldByIntentIDForUpdate(ctx context.Context, intentID uuid.UUID) (*domain.WalletHold, error)
+	UpdateWalletHoldStatus(ctx context.Context, id uuid.UUID, status domain.WalletHoldStatus, now time.Time) (domain.WalletHold, error)
+
+	InsertPaymentAllocation(ctx context.Context, alloc domain.PaymentAllocation) (domain.PaymentAllocation, error)
+	ListPaymentAllocationsByIntentID(ctx context.Context, intentID uuid.UUID) ([]domain.PaymentAllocation, error)
 }
 
 // SePayConfig holds SePay incoming webhook verification and receiving account settings.
@@ -80,6 +94,7 @@ type Service struct {
 // Compile-time interface assertions.
 var (
 	_ peopleapp.WalletProvisionerHook = (*Service)(nil)
+	_ bookingapp.BookingLifecycleHook = (*Service)(nil)
 )
 
 // NewService constructs a wallet application service.
