@@ -39,6 +39,13 @@ const mediaService = {
     return this.completeUpload(mediaId, options);
   },
 
+  async setRoomTypeCover(roomTypeId, mediaId) {
+    const { data } = await api.patch(`/room-types/${roomTypeId}/media/${mediaId}`, {
+      isCover: true,
+    });
+    return data?.data || data;
+  },
+
   async deleteMedia(mediaId) {
     const { data } = await api.delete(`/media/${mediaId}`);
     return data?.data || data;

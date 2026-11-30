@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ImagePlus, Loader2, Trash2 } from 'lucide-react';
+import { ImagePlus, Loader2, Star, Trash2 } from 'lucide-react';
 import Modal from '../../components/common/Modal.jsx';
 import Toggle from '../../components/common/Toggle.jsx';
 import { Input, Textarea } from '../../components/common/FormField.jsx';
@@ -7,6 +7,9 @@ import useForm from '../../hooks/useForm.js';
 import mediaService from '../../services/mediaService.js';
 import { useToast } from '../../../shared/contexts/ToastContext.jsx';
 import { firstError, positiveNumber, required } from '../../../shared/utils/validators.js';
+
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 
 const EMPTY = {
   code: '',
@@ -38,8 +41,9 @@ export default function RoomTypeForm({ open, roomType, onClose, onSubmit, onMedi
   const toast = useToast();
   const fileRef = useRef(null);
   const [saving, setSaving] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(null);
   const [mediaList, setMediaList] = useState([]);
+  const uploading = Boolean(uploadProgress);
   const { values, errors, setValues, handleChange, handleSubmit, reset } = useForm(EMPTY, validate);
 
   useEffect(() => {
@@ -90,27 +94,79 @@ export default function RoomTypeForm({ open, roomType, onClose, onSubmit, onMedi
   };
 
   const handleUpload = async (e) => {
-    const file = e.target.files?.[0];
+    const files = Array.from(e.target.files || []);
     e.target.value = '';
-    if (!file || !roomType?.id) return;
-    if (!file.type.startsWith('image/')) {
-      toast.error('Vui lòng chọn file hình ảnh (JPG, PNG, WebP)');
-      return;
+    if (files.length === 0 || !roomType?.id) return;
+
+    const validFiles = [];
+    const rejectedNames = [];
+    files.forEach((f) => {
+      if (!ALLOWED_IMAGE_MIMES.has((f.type || '').toLowerCase()) || f.size > MAX_UPLOAD_BYTES) {
+        rejectedNames.push(f.name);
+      } else {
+        validFiles.push(f);
+      }
+    });
+
+    if (rejectedNames.length > 0) {
+      toast.error(`Bỏ qua ${rejectedNames.length} file không hợp lệ (chỉ nhận JPG/PNG/WebP tối đa 5MB).`);
     }
-    setUploading(true);
+    if (validFiles.length === 0) return;
+
+    let currentCount = mediaList.length;
+    let hasCover = mediaList.some((m) => m.isCover);
+    let succeeded = 0;
+    const failed = [];
+
+    for (let i = 0; i < validFiles.length; i += 1) {
+      const file = validFiles[i];
+      setUploadProgress({ current: i + 1, total: validFiles.length });
+      const makeCover = !hasCover && i === 0;
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const asset = await mediaService.uploadAndLink(file, {
+          roomTypeId: roomType.id,
+          sortOrder: currentCount,
+          isCover: makeCover,
+        });
+        currentCount += 1;
+        if (makeCover) hasCover = true;
+        succeeded += 1;
+        setMediaList((prev) => [...prev, { mediaId: asset.id, url: asset.url, isCover: makeCover }]);
+      } catch (err) {
+        failed.push(`${file.name}: ${err.message || 'lỗi tải lên'}`);
+      }
+    }
+
+    setUploadProgress(null);
+
+    if (succeeded > 0) {
+      toast.success(
+        validFiles.length === 1
+          ? 'Đã tải ảnh lên MinIO thành công'
+          : `Đã tải thành công ${succeeded}/${validFiles.length} ảnh lên MinIO`,
+      );
+      onMediaChanged?.();
+    }
+    if (failed.length > 0) {
+      toast.error(`Có ${failed.length} ảnh tải thất bại (${failed[0]})`);
+    }
+  };
+
+  const handleSetCover = async (mediaId) => {
+    if (!roomType?.id) return;
     try {
-      const asset = await mediaService.uploadAndLink(file, {
-        roomTypeId: roomType.id,
-        sortOrder: mediaList.length,
-        isCover: mediaList.length === 0,
-      });
-      setMediaList((prev) => [...prev, { mediaId: asset.id, url: asset.url, isCover: mediaList.length === 0 }]);
-      toast.success('Đã tải ảnh lên MinIO thành công');
+      await mediaService.setRoomTypeCover(roomType.id, mediaId);
+      setMediaList((prev) =>
+        prev.map((m) => ({
+          ...m,
+          isCover: (m.mediaId || m.id) === mediaId,
+        })),
+      );
+      toast.success('Đã đặt làm ảnh bìa');
       onMediaChanged?.();
     } catch (err) {
-      toast.error(err.message || 'Tải ảnh thất bại');
-    } finally {
-      setUploading(false);
+      toast.error(err.message);
     }
   };
 
@@ -244,9 +300,16 @@ export default function RoomTypeForm({ open, roomType, onClose, onSubmit, onMedi
               onClick={() => fileRef.current?.click()}
             >
               {uploading ? <Loader2 size={14} className="animate-spin" /> : <ImagePlus size={14} />}
-              Tải ảnh lên
+              {uploadProgress ? `Đang tải ${uploadProgress.current}/${uploadProgress.total}...` : 'Tải nhiều ảnh'}
             </button>
-            <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleUpload} />
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              className="hidden"
+              onChange={handleUpload}
+            />
           </div>
           {mediaList.length === 0 ? (
             <p className="rounded-lg bg-slate-50 py-4 text-center text-xs text-slate-400">
@@ -259,10 +322,19 @@ export default function RoomTypeForm({ open, roomType, onClose, onSubmit, onMedi
                 return (
                   <div key={mid} className="group relative overflow-hidden rounded-lg border border-slate-200">
                     <img src={m.url} alt="" className="h-20 w-full object-cover" />
-                    {m.isCover && (
+                    {m.isCover ? (
                       <span className="absolute left-1 top-1 rounded bg-navy-900/80 px-1.5 py-0.5 text-[10px] font-medium text-white">
                         Ảnh bìa
                       </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleSetCover(mid)}
+                        className="absolute left-1 top-1 rounded bg-navy-900/75 p-1 text-white opacity-0 transition-opacity hover:bg-navy-900 group-hover:opacity-100"
+                        title="Đặt làm ảnh bìa"
+                      >
+                        <Star size={12} />
+                      </button>
                     )}
                     <button
                       type="button"
