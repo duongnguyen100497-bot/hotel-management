@@ -98,7 +98,7 @@ func (s *Service) CreateBooking(ctx context.Context, actor auth.Principal, param
 	}
 
 	isWalkIn := params.HoldID == nil || *params.HoldID == uuid.Nil
-	if isWalkIn && actor.Kind != "staff" {
+	if isWalkIn && actor.Kind != "staff" && actor.Kind != "admin" {
 		return domain.Booking{}, false, apperror.Validation("holdId is required", apperror.FieldError{
 			Field:   "holdId",
 			Message: "holdId and holdToken are required for customer bookings",
@@ -420,7 +420,7 @@ func (s *Service) listBookingsInternal(ctx context.Context, filter ListBookingsF
 
 // ConfirmBooking manually confirms a pending booking (`booking.confirm`, for walk-in / front-desk staff).
 func (s *Service) ConfirmBooking(ctx context.Context, actor auth.Principal, bookingID uuid.UUID, reason string) (domain.Booking, error) {
-	if actor.Kind != "staff" {
+	if actor.Kind != "staff" && actor.Kind != "admin" {
 		return domain.Booking{}, apperror.Forbidden("only staff with booking.confirm permission can confirm bookings")
 	}
 	if s.authz != nil {

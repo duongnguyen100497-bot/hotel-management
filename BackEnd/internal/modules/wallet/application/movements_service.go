@@ -38,7 +38,7 @@ type WalletMovementResult struct {
 
 // ManualDeposit credits a customer's wallet (`wallet.deposit`, mandatory Idempotency-Key).
 func (s *Service) ManualDeposit(ctx context.Context, actor auth.Principal, params ManualDepositParams) (WalletMovementResult, error) {
-	if actor.Kind != "staff" {
+	if actor.Kind != "staff" && actor.Kind != "admin" {
 		return WalletMovementResult{}, apperror.Forbidden("only staff with wallet.deposit permission can record manual deposits")
 	}
 	if s.authz != nil {

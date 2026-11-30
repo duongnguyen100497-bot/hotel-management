@@ -180,7 +180,7 @@ func (s *Service) WithLogger(logger *slog.Logger) *Service {
 // creates the 1:1 stays row, transitions the booking to checked_in (recomputing group status),
 // and marks the physical room as occupied in a single PostgreSQL transaction.
 func (s *Service) CheckIn(ctx context.Context, actor auth.Principal, params CheckInParams) (CheckInResult, error) {
-	if actor.Kind != "staff" {
+	if actor.Kind != "staff" && actor.Kind != "admin" {
 		return CheckInResult{}, apperror.Forbidden("only staff with stay.check_in permission can check in guests")
 	}
 	if s.authz != nil {

@@ -33,7 +33,7 @@ type StayServicesSummary struct {
 // AddStayService records an ancillary service consumed during an active (open) stay,
 // capturing immutable snapshots of service name, unit price, and active VAT rate.
 func (s *Service) AddStayService(ctx context.Context, actor auth.Principal, params AddStayServiceParams) (domain.ServiceConsumption, error) {
-	if actor.Kind != "staff" {
+	if actor.Kind != "staff" && actor.Kind != "admin" {
 		return domain.ServiceConsumption{}, apperror.Forbidden("only staff with stay.service.manage permission can add stay services")
 	}
 	if s.authz != nil {

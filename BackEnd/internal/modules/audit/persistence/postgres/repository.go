@@ -2,8 +2,10 @@ package postgres
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -12,6 +14,7 @@ import (
 	auditapp "github.com/trandinh0506/hotel-management/backend/internal/modules/audit/application"
 	"github.com/trandinh0506/hotel-management/backend/internal/modules/audit/domain"
 	"github.com/trandinh0506/hotel-management/backend/internal/modules/audit/persistence/postgres/sqlcgen"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/apperror"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/db"
 )
 
@@ -117,6 +120,165 @@ func (r *Repository) MarkOutboxEventFailed(ctx context.Context, eventID uuid.UUI
 		AvailableAt: nextAvailableAt.UTC(),
 	})
 	return db.MapPgError(err)
+}
+
+func (r *Repository) ListAuditEvents(ctx context.Context, q domain.AuditEventQuery) ([]domain.AuditEntry, *string, error) {
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+
+	var (
+		conds []string
+		args  []any
+	)
+	addArg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+
+	if q.ActorUserID != nil {
+		conds = append(conds, fmt.Sprintf("actor_user_id = %s", addArg(*q.ActorUserID)))
+	}
+	if strings.TrimSpace(q.Action) != "" {
+		conds = append(conds, fmt.Sprintf("action = %s", addArg(strings.TrimSpace(q.Action))))
+	}
+	if strings.TrimSpace(q.ResourceType) != "" {
+		conds = append(conds, fmt.Sprintf("resource_type = %s", addArg(strings.TrimSpace(q.ResourceType))))
+	}
+	if q.ResourceID != nil {
+		conds = append(conds, fmt.Sprintf("resource_id = %s", addArg(*q.ResourceID)))
+	}
+	if q.From != nil {
+		conds = append(conds, fmt.Sprintf("occurred_at >= %s", addArg(q.From.UTC())))
+	}
+	if q.To != nil {
+		conds = append(conds, fmt.Sprintf("occurred_at <= %s", addArg(q.To.UTC())))
+	}
+
+	if strings.TrimSpace(q.Cursor) != "" {
+		curTime, curID, err := decodeAuditCursor(q.Cursor)
+		if err != nil {
+			return nil, nil, apperror.Validation("invalid cursor", apperror.FieldError{
+				Field:   "cursor",
+				Message: "malformed pagination cursor",
+			})
+		}
+		pTime := addArg(curTime)
+		pID := addArg(curID)
+		conds = append(conds, fmt.Sprintf("(occurred_at, id) < (%s, %s)", pTime, pID))
+	}
+
+	whereClause := ""
+	if len(conds) > 0 {
+		whereClause = "WHERE " + strings.Join(conds, " AND ")
+	}
+	limitArg := addArg(limit + 1)
+
+	sqlText := fmt.Sprintf(`
+SELECT
+    id,
+    occurred_at,
+    actor_user_id,
+    action,
+    resource_type,
+    resource_id,
+    request_id,
+    correlation_id,
+    reason,
+    before_data,
+    after_data
+FROM audit_events
+%s
+ORDER BY occurred_at DESC, id DESC
+LIMIT %s`, whereClause, limitArg)
+
+	rows, err := db.Querier(ctx, r.pool).Query(ctx, sqlText, args...)
+	if err != nil {
+		return nil, nil, db.MapPgError(err)
+	}
+	defer rows.Close()
+
+	entries := make([]domain.AuditEntry, 0, limit)
+	for rows.Next() {
+		var (
+			entry      domain.AuditEntry
+			reason     pgtype.Text
+			beforeJSON []byte
+			afterJSON  []byte
+		)
+		if err := rows.Scan(
+			&entry.ID,
+			&entry.OccurredAt,
+			&entry.ActorUserID,
+			&entry.Action,
+			&entry.ResourceType,
+			&entry.ResourceID,
+			&entry.RequestID,
+			&entry.CorrelationID,
+			&reason,
+			&beforeJSON,
+			&afterJSON,
+		); err != nil {
+			return nil, nil, db.MapPgError(err)
+		}
+		if reason.Valid {
+			entry.Reason = reason.String
+		}
+		if len(beforeJSON) > 0 {
+			var m map[string]any
+			if err := json.Unmarshal(beforeJSON, &m); err == nil {
+				entry.BeforeData = m
+			}
+		}
+		if len(afterJSON) > 0 {
+			var m map[string]any
+			if err := json.Unmarshal(afterJSON, &m); err == nil {
+				entry.AfterData = m
+			}
+		}
+		entries = append(entries, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, db.MapPgError(err)
+	}
+
+	var nextCursor *string
+	if len(entries) > limit {
+		entries = entries[:limit]
+		last := entries[len(entries)-1]
+		encoded := encodeAuditCursor(last.OccurredAt, last.ID)
+		nextCursor = &encoded
+	}
+	return entries, nextCursor, nil
+}
+
+func encodeAuditCursor(t time.Time, id uuid.UUID) string {
+	raw := t.UTC().Format(time.RFC3339Nano) + "|" + id.String()
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+func decodeAuditCursor(c string) (time.Time, uuid.UUID, error) {
+	b, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(c))
+	if err != nil {
+		return time.Time{}, uuid.Nil, err
+	}
+	parts := strings.SplitN(string(b), "|", 2)
+	if len(parts) != 2 {
+		return time.Time{}, uuid.Nil, fmt.Errorf("invalid cursor format")
+	}
+	ts, err := time.Parse(time.RFC3339Nano, parts[0])
+	if err != nil {
+		return time.Time{}, uuid.Nil, err
+	}
+	uid, err := uuid.Parse(parts[1])
+	if err != nil {
+		return time.Time{}, uuid.Nil, err
+	}
+	return ts, uid, nil
 }
 
 func mapOutboxRow(row sqlcgen.OutboxEvent) domain.OutboxEvent {

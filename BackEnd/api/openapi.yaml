@@ -2398,6 +2398,73 @@ paths:
         "422":
           description: Validation error
 
+  /api/v1/audit-events:
+    get:
+      summary: Query append-only audit events with filters and cursor pagination (`audit.read`)
+      operationId: listAuditEvents
+      tags:
+        - Audit
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: actorUserId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: action
+          in: query
+          schema:
+            type: string
+        - name: resourceType
+          in: query
+          schema:
+            type: string
+        - name: resourceId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: from
+          in: query
+          schema:
+            type: string
+        - name: to
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Cursor-paginated redacted audit events
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - page
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AuditEvent"
+                  page:
+                    $ref: "#/components/schemas/PageInfo"
+        "403":
+          description: Forbidden
+        "422":
+          description: Validation error
+
 components:
   securitySchemes:
     BearerAuth:
@@ -3486,3 +3553,42 @@ components:
           type: string
         cohortDefinitionNote:
           type: string
+
+    AuditEvent:
+      type: object
+      required:
+        - id
+        - occurredAt
+        - action
+        - resourceType
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurredAt:
+          type: string
+          format: date-time
+        actorUserId:
+          type: string
+          format: uuid
+        action:
+          type: string
+        resourceType:
+          type: string
+        resourceId:
+          type: string
+          format: uuid
+        requestId:
+          type: string
+          format: uuid
+        correlationId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+        beforeData:
+          type: object
+          additionalProperties: true
+        afterData:
+          type: object
+          additionalProperties: true

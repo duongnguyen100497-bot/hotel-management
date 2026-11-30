@@ -47,7 +47,7 @@ type ReconcileBankReceiptResult struct {
 
 // ListBankReceipts lists bank receipts for staff (`payment.read`), defaulting status to "unmatched".
 func (s *Service) ListBankReceipts(ctx context.Context, actor auth.Principal, filter ListBankReceiptsFilter) (platformhttp.PageResponse[domain.BankReceipt], error) {
-	if actor.Kind != "staff" {
+	if actor.Kind != "staff" && actor.Kind != "admin" {
 		return platformhttp.PageResponse[domain.BankReceipt]{}, apperror.Forbidden("only staff with payment.read permission can list bank receipts")
 	}
 	if s.authz != nil {
@@ -101,7 +101,7 @@ func (s *Service) ListBankReceipts(ctx context.Context, actor auth.Principal, fi
 // ReconcileBankReceipt manually reconciles an unmatched bank receipt (`payment.reconcile`, mandatory Idempotency-Key).
 // Invariant: each receipt can be reconciled at most once under FOR UPDATE locking.
 func (s *Service) ReconcileBankReceipt(ctx context.Context, actor auth.Principal, params ReconcileBankReceiptParams) (ReconcileBankReceiptResult, error) {
-	if actor.Kind != "staff" {
+	if actor.Kind != "staff" && actor.Kind != "admin" {
 		return ReconcileBankReceiptResult{}, apperror.Forbidden("only staff with payment.reconcile permission can reconcile bank receipts")
 	}
 	if s.authz != nil {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	auditapp "github.com/trandinh0506/hotel-management/backend/internal/modules/audit/application"
+	audithttp "github.com/trandinh0506/hotel-management/backend/internal/modules/audit/delivery/http"
 	auditpg "github.com/trandinh0506/hotel-management/backend/internal/modules/audit/persistence/postgres"
 	bookingapp "github.com/trandinh0506/hotel-management/backend/internal/modules/booking/application"
 	bookinghttp "github.com/trandinh0506/hotel-management/backend/internal/modules/booking/delivery/http"
@@ -271,6 +272,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	walletHandler := wallethttp.NewHandler(walletSvc, rbacSvc)
 	stayopsHandler := stayopshttp.NewHandler(stayopsSvc, rbacSvc)
 	reportingHandler := reportinghttp.NewHandler(reportingSvc, rbacSvc)
+	auditHandler := audithttp.NewHandler(auditSvc, rbacSvc)
 
 	router := platformhttp.NewRouter(platformhttp.RouterConfig{
 		Logger:             logger,
@@ -289,6 +291,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		walletHandler.RegisterRoutes(api, authMiddleware)
 		stayopsHandler.RegisterRoutes(api, authMiddleware)
 		reportingHandler.RegisterRoutes(api, authMiddleware)
+		auditHandler.RegisterRoutes(api, authMiddleware)
 	})
 
 	srv := &http.Server{

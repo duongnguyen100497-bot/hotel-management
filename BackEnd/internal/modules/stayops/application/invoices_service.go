@@ -56,7 +56,7 @@ type InvoiceDetail struct {
 // (`payment.record`, mandatory Idempotency-Key). Supports cash, bank_transfer, and wallet (debiting customer wallet
 // in the same PostgreSQL transaction).
 func (s *Service) RecordInvoicePayment(ctx context.Context, actor auth.Principal, params RecordInvoicePaymentParams) (RecordInvoicePaymentResult, error) {
-	if actor.Kind != "staff" {
+	if actor.Kind != "staff" && actor.Kind != "admin" {
 		return RecordInvoicePaymentResult{}, apperror.Forbidden("only staff with payment.record permission can record invoice payments")
 	}
 	if s.authz != nil {
@@ -265,7 +265,7 @@ func (s *Service) RecordInvoicePayment(ctx context.Context, actor auth.Principal
 
 // ListInvoices returns cursor-paginated invoices for staff (`invoice.read`).
 func (s *Service) ListInvoices(ctx context.Context, actor auth.Principal, filter ListInvoicesFilter) (platformhttp.PageResponse[domain.Invoice], error) {
-	if actor.Kind != "staff" {
+	if actor.Kind != "staff" && actor.Kind != "admin" {
 		return platformhttp.PageResponse[domain.Invoice]{}, apperror.Forbidden("only staff with invoice.read permission can list all invoices")
 	}
 	if s.authz != nil {

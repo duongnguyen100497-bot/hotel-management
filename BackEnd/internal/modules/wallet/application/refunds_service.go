@@ -34,7 +34,7 @@ type RefundResult struct {
 // CreateRefund manually refunds up to (settled_amount - prior_refunded) for a booking into the customer's wallet
 // (`payment.refund`, mandatory Idempotency-Key). Refunds only credit the internal wallet; no external payout is initiated.
 func (s *Service) CreateRefund(ctx context.Context, actor auth.Principal, params CreateRefundParams) (RefundResult, error) {
-	if actor.Kind != "staff" {
+	if actor.Kind != "staff" && actor.Kind != "admin" {
 		return RefundResult{}, apperror.Forbidden("only staff with payment.refund permission can issue refunds")
 	}
 	if s.authz != nil {

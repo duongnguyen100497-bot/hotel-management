@@ -44,7 +44,7 @@ type CheckOutResult struct {
 //
 // If any step fails, the entire transaction rolls back cleanly with zero orphaned invoices or state changes.
 func (s *Service) CheckOut(ctx context.Context, actor auth.Principal, params CheckOutParams) (CheckOutResult, error) {
-	if actor.Kind != "staff" {
+	if actor.Kind != "staff" && actor.Kind != "admin" {
 		return CheckOutResult{}, apperror.Forbidden("only staff with stay.check_out permission can check out guests")
 	}
 	if s.authz != nil {

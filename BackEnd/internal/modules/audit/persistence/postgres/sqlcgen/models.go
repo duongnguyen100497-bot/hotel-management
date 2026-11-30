@@ -145,6 +145,19 @@ type Customer struct {
 	Version         int32       `json:"version"`
 }
 
+type DailyOccupancySnapshot struct {
+	ID               uuid.UUID       `json:"id"`
+	BusinessDate     pgtype.Date     `json:"business_date"`
+	CapturedAt       time.Time       `json:"captured_at"`
+	TotalRooms       int32           `json:"total_rooms"`
+	MaintenanceRooms int32           `json:"maintenance_rooms"`
+	AvailableRooms   int32           `json:"available_rooms"`
+	OccupiedRooms    int32           `json:"occupied_rooms"`
+	OccupancyRate    decimal.Decimal `json:"occupancy_rate"`
+	IsBackfilled     bool            `json:"is_backfilled"`
+	CreatedAt        time.Time       `json:"created_at"`
+}
+
 type Employee struct {
 	ID               uuid.UUID  `json:"id"`
 	UserID           uuid.UUID  `json:"user_id"`
