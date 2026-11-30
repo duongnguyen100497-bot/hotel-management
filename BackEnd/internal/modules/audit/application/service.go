@@ -9,14 +9,16 @@ import (
 	"github.com/trandinh0506/hotel-management/backend/internal/modules/audit/domain"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/apperror"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/clock"
+	platformhttp "github.com/trandinh0506/hotel-management/backend/internal/platform/http"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/id"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/logging"
 )
 
 // Exported application-level aliases so other modules depend ONLY on audit/application.
 type (
-	AuditEntry  = domain.AuditEntry
-	OutboxEvent = domain.OutboxEvent
+	AuditEntry      = domain.AuditEntry
+	AuditEventQuery = domain.AuditEventQuery
+	OutboxEvent     = domain.OutboxEvent
 )
 
 // Recorder appends immutable audit entries. When called inside db.TxRunner.WithinTx,
@@ -41,6 +43,7 @@ type OutboxProcessor interface {
 // Note: audit_events is strictly append-only (no update or delete operations exist).
 type Repository interface {
 	InsertAuditEvent(ctx context.Context, entry AuditEntry) error
+	ListAuditEvents(ctx context.Context, q AuditEventQuery) ([]AuditEntry, *string, error)
 	InsertOutboxEvent(ctx context.Context, event OutboxEvent) (OutboxEvent, error)
 	ClaimPendingOutboxEvents(ctx context.Context, now time.Time, limit int) ([]OutboxEvent, error)
 	MarkOutboxEventProcessed(ctx context.Context, id uuid.UUID, processedAt time.Time) error
@@ -151,4 +154,48 @@ func (s *Service) MarkProcessed(ctx context.Context, eventID uuid.UUID, processe
 // MarkFailed increments attempts and schedules the next retry time.
 func (s *Service) MarkFailed(ctx context.Context, eventID uuid.UUID, lastErr string, nextAvailableAt time.Time) error {
 	return s.repo.MarkOutboxEventFailed(ctx, eventID, lastErr, nextAvailableAt)
+}
+
+// ListAuditEvents queries append-only audit events with filters and cursor pagination,
+// applying defense-in-depth redaction to before/after payloads.
+func (s *Service) ListAuditEvents(ctx context.Context, q AuditEventQuery) (platformhttp.PageResponse[AuditEntry], error) {
+	if q.Limit <= 0 {
+		q.Limit = 20
+	}
+	if q.Limit > 100 {
+		q.Limit = 100
+	}
+	if q.From != nil && q.To != nil && q.From.After(*q.To) {
+		return platformhttp.PageResponse[AuditEntry]{}, apperror.Validation("invalid date range", apperror.FieldError{
+			Field:   "from",
+			Message: "from must be before or equal to to",
+		})
+	}
+
+	items, nextCursor, err := s.repo.ListAuditEvents(ctx, q)
+	if err != nil {
+		return platformhttp.PageResponse[AuditEntry]{}, err
+	}
+	for i := range items {
+		if items[i].BeforeData != nil {
+			items[i].BeforeData = logging.RedactMap(items[i].BeforeData)
+		}
+		if items[i].AfterData != nil {
+			items[i].AfterData = logging.RedactMap(items[i].AfterData)
+		}
+	}
+
+	var curPtr *string
+	if q.Cursor != "" {
+		c := q.Cursor
+		curPtr = &c
+	}
+	return platformhttp.PageResponse[AuditEntry]{
+		Data: items,
+		Page: platformhttp.PageInfo{
+			Limit:      q.Limit,
+			Cursor:     curPtr,
+			NextCursor: nextCursor,
+		},
+	}, nil
 }
