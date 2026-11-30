@@ -11,11 +11,13 @@ import { mapBackendRolesToUiRole } from '../utils/permissions.js';
 const users = seedUsers.map((u) => ({ ...u }));
 const strip = ({ password, ...safe }) => safe; // eslint-disable-line no-unused-vars
 
+const isBackofficeKind = (kind) => kind === 'staff' || kind === 'admin';
+
 function mapMeToAdminUser(me, fallbackUser = null) {
   const u = me?.user || fallbackUser || {};
   const emp = me?.employee || null;
   const roles = Array.isArray(me?.roles) ? me.roles : [];
-  const uiRole = mapBackendRolesToUiRole(roles);
+  const uiRole = u.kind === 'admin' && roles.length === 0 ? 'admin' : mapBackendRolesToUiRole(roles);
 
   return {
     id: u.id,
@@ -30,7 +32,7 @@ function mapMeToAdminUser(me, fallbackUser = null) {
     status: u.status || 'active',
     roles,
     role: uiRole,
-    isRoot: roles.includes('system-administrator'),
+    isRoot: roles.includes('system-administrator') || u.kind === 'admin',
   };
 }
 
@@ -56,7 +58,7 @@ const authService = {
       password,
     });
 
-    if (data?.user?.kind !== 'staff') {
+    if (!isBackofficeKind(data?.user?.kind)) {
       setAccessToken(data?.accessToken);
       await api.post('/auth/logout', undefined, { _skipAuthRefresh: true }).catch(() => {});
       clearAccessToken();
@@ -72,7 +74,7 @@ const authService = {
     if (USE_MOCK) return null;
     try {
       const data = await refreshAuthSession();
-      if (!data?.accessToken || data?.user?.kind !== 'staff') {
+      if (!data?.accessToken || !isBackofficeKind(data?.user?.kind)) {
         clearAccessToken();
         return null;
       }
