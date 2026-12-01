@@ -30,7 +30,13 @@ export const formatCompactVnd = (value = 0) => {
 
 export const formatDate = (value) => {
   if (!value) return '';
-  return new Intl.DateTimeFormat('vi-VN').format(toDate(value));
+  const d = toDate(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(d);
 };
 
 export const formatTime = (value) => {

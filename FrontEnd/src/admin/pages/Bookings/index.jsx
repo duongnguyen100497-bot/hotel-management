@@ -8,6 +8,7 @@ import { DataState } from '../../components/common/StateViews.jsx';
 import { BookingStatusBadge } from '../../components/common/StatusBadge.jsx';
 import BookingForm from './BookingForm.jsx';
 import BookingDetailModal from './BookingDetailModal.jsx';
+import DateInput from '../../../shared/components/DateInput.jsx';
 import useFetch from '../../../shared/hooks/useFetch.js';
 import { useToast } from '../../../shared/contexts/ToastContext.jsx';
 import bookingService from '../../../shared/services/bookingService.js';
@@ -263,8 +264,8 @@ export default function Bookings() {
               </option>
             ))}
           </select>
-          <input type="date" className="input" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} aria-label="Từ ngày" title="Từ ngày" />
-          <input type="date" className="input" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} aria-label="Đến ngày" title="Đến ngày" />
+          <DateInput className="input" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} placeholder="Từ ngày (dd/mm/yyyy)" aria-label="Từ ngày" title="Từ ngày" />
+          <DateInput className="input" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} placeholder="Đến ngày (dd/mm/yyyy)" aria-label="Đến ngày" title="Đến ngày" />
         </div>
 
         <DataState

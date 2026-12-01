@@ -651,7 +651,7 @@ export default function Booking() {
                 Bạn đang đặt <strong className="text-ink">{room.name}</strong> (tối đa {room.capacity} khách/phòng). Chọn ngày nhận/trả phòng và chọn trực tiếp phòng trống bên dưới.
               </p>
               <div className="mt-6">
-                <SearchBooking key={searchKey} initial={search} onSearch={onSearch} submitLabel="Cập nhật" className="!shadow-soft" hideRooms />
+                <SearchBooking initial={search} onSearch={onSearch} submitLabel="Cập nhật" className="!shadow-soft" hideRooms autoApply />
               </div>
 
               {searchOk && (

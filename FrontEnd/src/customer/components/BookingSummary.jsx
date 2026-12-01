@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { AlertCircle, CalendarDays, CheckCircle2 } from 'lucide-react';
 import GuestPicker from './GuestPicker.jsx';
+import DateInput from '../../shared/components/DateInput.jsx';
 import { CUSTOMER_ROUTES } from '../routes/paths.js';
 import { addDays, todayStr } from '../../shared/utils/dateUtils.js';
 import { countNights, searchToQuery, validateSearch } from '../utils/bookingSearch.js';
@@ -51,7 +52,14 @@ export default function BookingSummary({ room, search, onChange, idPrefix = 'sum
           ].map(([id, label, value, min, fn]) => (
             <label key={id} htmlFor={id} className="block cursor-pointer px-4 py-3 hover:bg-surface">
               <span className="flex items-center gap-1.5 text-xs font-medium text-muted"><CalendarDays size={13} className="text-accent" /> {label}</span>
-              <input id={id} type="date" value={value} min={min} onChange={(e) => fn(e.target.value)} className="mt-0.5 block w-full bg-transparent text-sm font-semibold text-ink focus:outline-none" />
+              <DateInput
+                id={id}
+                value={value}
+                min={min}
+                onChange={(e) => fn(e.target.value)}
+                showIcon={false}
+                className="mt-0.5 w-full bg-transparent text-sm font-semibold text-ink"
+              />
             </label>
           ))}
         </div>
