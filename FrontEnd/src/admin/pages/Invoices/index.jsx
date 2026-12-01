@@ -1,19 +1,29 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Clock, CreditCard, Eye, Receipt, Wallet } from 'lucide-react';
+import { Clock, CreditCard, Eye, Landmark, Receipt, RotateCcw, Wallet } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader.jsx';
+import Tabs from '../../components/common/Tabs.jsx';
 import SearchInput from '../../components/common/SearchInput.jsx';
 import DataTable from '../../components/common/DataTable.jsx';
 import StatCard from '../../components/dashboard/StatCard.jsx';
 import { PaymentStatusBadge } from '../../components/common/StatusBadge.jsx';
 import { DataState } from '../../components/common/StateViews.jsx';
 import InvoiceDetailModal from './InvoiceDetailModal.jsx';
+import BankReceiptsTab from './BankReceiptsTab.jsx';
+import RefundsTab from './RefundsTab.jsx';
 import useFetch from '../../../shared/hooks/useFetch.js';
 import invoiceService from '../../../shared/services/invoiceService.js';
 import customerService from '../../../shared/services/customerService.js';
 import { PAYMENT_STATUS, PAYMENT_STATUS_LIST } from '../../../shared/utils/constants.js';
 import { formatCurrency, formatDate } from '../../../shared/utils/formatters.js';
 
+const PAGE_TABS = [
+  { key: 'invoices', label: 'Hóa đơn', icon: Receipt },
+  { key: 'reconcile', label: 'Đối soát SePay', icon: Landmark },
+  { key: 'refunds', label: 'Hoàn tiền', icon: RotateCcw },
+];
+
 export default function Invoices() {
+  const [activeTab, setActiveTab] = useState('invoices');
   const loadInvoices = useCallback(() => invoiceService.getAll({ limit: 100 }), []);
   const { data: rawInvoices, loading, error, reload, refresh } = useFetch(loadInvoices);
   const customersQuery = useFetch(useCallback(() => customerService.getAll().catch(() => []), []));
@@ -125,55 +135,63 @@ export default function Invoices() {
 
   return (
     <div>
-      <PageHeader title="Hóa đơn & Thanh toán" description={`${items.length} hóa đơn`} />
+      <PageHeader title="Hóa đơn, Đối soát & Hoàn tiền" description="Quản lý hóa đơn lưu trú, đối soát chuyển khoản SePay và hoàn tiền về ví khách hàng." />
+      <Tabs tabs={PAGE_TABS} active={activeTab} onChange={setActiveTab} className="mb-5" />
 
-      <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <StatCard title="Tổng hóa đơn" value={items.length} subtitle={`${stats.paidCount} đã thanh toán đủ`} icon={Receipt} tone="navy" />
-        <StatCard title="Đã thu" value={formatCurrency(stats.totalCollected)} subtitle="Gồm trả trước & tại quầy" icon={Wallet} tone="green" />
-        <StatCard title="Còn phải thu" value={formatCurrency(stats.totalDue)} subtitle={`${stats.unpaidCount} hóa đơn chưa thu đủ`} icon={Clock} tone="amber" />
-      </div>
+      {activeTab === 'invoices' && (
+        <>
+          <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <StatCard title="Tổng hóa đơn" value={items.length} subtitle={`${stats.paidCount} đã thanh toán đủ`} icon={Receipt} tone="navy" />
+            <StatCard title="Đã thu" value={formatCurrency(stats.totalCollected)} subtitle="Gồm trả trước & tại quầy" icon={Wallet} tone="green" />
+            <StatCard title="Còn phải thu" value={formatCurrency(stats.totalDue)} subtitle={`${stats.unpaidCount} hóa đơn chưa thu đủ`} icon={Clock} tone="amber" />
+          </div>
 
-      <div className="card overflow-hidden">
-        <div className="grid grid-cols-1 gap-3 border-b border-slate-100 p-4 sm:grid-cols-3">
-          <SearchInput value={search} onChange={setSearch} placeholder="Tìm mã HĐ, khách hàng, SĐT..." className="sm:col-span-2" />
-          <select className="input" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Lọc theo trạng thái">
-            <option value="">Tất cả trạng thái</option>
-            {PAYMENT_STATUS_LIST.map((s) => (
-              <option key={s} value={s}>
-                {PAYMENT_STATUS[s]?.label || s}
-              </option>
-            ))}
-          </select>
-        </div>
+          <div className="card overflow-hidden">
+            <div className="grid grid-cols-1 gap-3 border-b border-slate-100 p-4 sm:grid-cols-3">
+              <SearchInput value={search} onChange={setSearch} placeholder="Tìm mã HĐ, khách hàng, SĐT..." className="sm:col-span-2" />
+              <select className="input" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Lọc theo trạng thái">
+                <option value="">Tất cả trạng thái</option>
+                {PAYMENT_STATUS_LIST.map((s) => (
+                  <option key={s} value={s}>
+                    {PAYMENT_STATUS[s]?.label || s}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-        <DataState
-          loading={loading}
-          error={error}
-          onRetry={reload}
-          isEmpty={filtered.length === 0}
-          emptyProps={{
-            icon: Receipt,
-            title: hasFilter ? 'Không tìm thấy hóa đơn' : 'Chưa có hóa đơn',
-            description: hasFilter ? 'Thử thay đổi từ khóa hoặc bộ lọc.' : 'Hóa đơn bất biến được phát hành tự động khi khách check-out.',
-            action: hasFilter ? (
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => {
-                  setSearch('');
-                  setStatus('');
-                }}
-              >
-                Xóa bộ lọc
-              </button>
-            ) : undefined,
-          }}
-        >
-          <DataTable columns={columns} data={filtered} onRowClick={setDetail} />
-        </DataState>
-      </div>
+            <DataState
+              loading={loading}
+              error={error}
+              onRetry={reload}
+              isEmpty={filtered.length === 0}
+              emptyProps={{
+                icon: Receipt,
+                title: hasFilter ? 'Không tìm thấy hóa đơn' : 'Chưa có hóa đơn',
+                description: hasFilter ? 'Thử thay đổi từ khóa hoặc bộ lọc.' : 'Hóa đơn bất biến được phát hành tự động khi khách check-out.',
+                action: hasFilter ? (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => {
+                      setSearch('');
+                      setStatus('');
+                    }}
+                  >
+                    Xóa bộ lọc
+                  </button>
+                ) : undefined,
+              }}
+            >
+              <DataTable columns={columns} data={filtered} onRowClick={setDetail} />
+            </DataState>
+          </div>
 
-      <InvoiceDetailModal invoice={detail} onClose={() => setDetail(null)} onPaid={() => refresh()} />
+          <InvoiceDetailModal invoice={detail} onClose={() => setDetail(null)} onPaid={() => refresh()} />
+        </>
+      )}
+
+      {activeTab === 'reconcile' && <BankReceiptsTab />}
+      {activeTab === 'refunds' && <RefundsTab />}
     </div>
   );
 }

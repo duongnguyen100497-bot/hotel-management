@@ -46,7 +46,7 @@ export default function BookingListCard({ title, icon: Icon, rows, dateField = '
                       <Avatar name={b.customerName} size={30} />
                       <div>
                         <p className="font-medium text-slate-800">{b.customerName}</p>
-                        <p className="text-xs text-slate-400">{b.id}</p>
+                        <p className="font-mono text-xs text-slate-400">{b.referenceCode || b.id}</p>
                       </div>
                     </div>
                   </td>

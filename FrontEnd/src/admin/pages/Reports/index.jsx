@@ -42,7 +42,7 @@ export default function Reports() {
 
   return (
     <div>
-      <PageHeader title="Báo cáo & Thống kê" description="Dữ liệu mô phỏng, có thể lọc theo ngày, tháng, năm và xuất báo cáo." />
+      <PageHeader title="Báo cáo & Thống kê" description="Dữ liệu tổng hợp trực tiếp từ hệ thống, lọc theo ngày, tháng, năm và xuất CSV từ máy chủ." />
       <Tabs tabs={TABS} active={tab} onChange={setTab} className="mb-5" />
       <ReportFilters filter={filter} onChange={handleFilterChange} />
       <Report filter={filter} />

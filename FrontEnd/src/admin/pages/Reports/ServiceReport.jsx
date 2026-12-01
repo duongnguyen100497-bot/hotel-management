@@ -1,73 +1,56 @@
 import { useCallback } from 'react';
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { ConciergeBell, Hash, TrendingUp, Trophy } from 'lucide-react';
-import ChartCard, { chartTooltipStyle } from '../../components/dashboard/ChartCard.jsx';
+import { CheckCircle2, ConciergeBell, Trophy } from 'lucide-react';
 import StatCard from '../../components/dashboard/StatCard.jsx';
 import DataTable from '../../components/common/DataTable.jsx';
+import { ActiveBadge } from '../../components/common/StatusBadge.jsx';
 import { ErrorState, LoadingState } from '../../components/common/StateViews.jsx';
 import useFetch from '../../../shared/hooks/useFetch.js';
 import reportService from '../../services/reportService.js';
 import { downloadCsv } from '../../utils/exportCsv.js';
-import { formatCompactVnd, formatCurrency } from '../../../shared/utils/formatters.js';
+import { formatCurrency } from '../../../shared/utils/formatters.js';
 import { ExportButtons, periodLabel, periodSlug } from './ReportFilters.jsx';
 
 export default function ServiceReport({ filter }) {
   const fetcher = useCallback(() => reportService.getServiceReport(filter), [filter]);
   const { data, loading, error, reload } = useFetch(fetcher);
 
-  if (loading) return <LoadingState label="Đang tạo báo cáo dịch vụ..." />;
+  if (loading) return <LoadingState label="Đang tải danh mục dịch vụ..." />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
 
   const { rows, summary } = data;
 
   const exportExcel = () =>
     downloadCsv(
-      `bao-cao-dich-vu-${periodSlug(filter)}.csv`,
+      `danh-muc-dich-vu-${periodSlug(filter)}.csv`,
       [
-        { header: 'Mã DV', key: 'id' },
+        { header: 'Mã DV', key: 'code' },
         { header: 'Dịch vụ', key: 'name' },
-        { header: 'Loại', key: 'type' },
-        { header: 'Đơn giá (VND)', key: 'price' },
-        { header: 'Số lượt dùng', key: 'count' },
-        { header: 'Doanh thu (VND)', key: 'revenue' },
+        { header: 'Nhóm', key: 'type' },
+        { header: 'Đơn giá chưa VAT (VND)', key: 'price' },
       ],
       rows,
     );
 
   const columns = [
+    { key: 'code', header: 'Mã', render: (r) => <span className="font-mono text-xs font-semibold text-navy-800">{r.code}</span> },
     { key: 'name', header: 'Dịch vụ', render: (r) => <span className="font-medium text-slate-800">{r.name}</span> },
-    { key: 'type', header: 'Loại', hideBelow: 'sm' },
-    { key: 'price', header: 'Đơn giá', hideBelow: 'md', className: 'text-right', render: (r) => formatCurrency(r.price) },
-    { key: 'count', header: 'Lượt dùng', className: 'text-right' },
-    { key: 'revenue', header: 'Doanh thu', className: 'text-right', render: (r) => <span className="font-semibold text-navy-900">{formatCurrency(r.revenue)}</span> },
+    { key: 'type', header: 'Nhóm dịch vụ', hideBelow: 'sm' },
+    { key: 'price', header: 'Đơn giá (chưa VAT)', className: 'text-right', render: (r) => <span className="font-semibold text-navy-900">{formatCurrency(r.price)}</span> },
+    { key: 'active', header: 'Trạng thái', render: (r) => <ActiveBadge active={r.active} /> },
   ];
 
   return (
     <div className="print-area space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">Báo cáo dịch vụ · {periodLabel(filter)}</h2>
+        <h2 className="text-lg font-semibold">Danh mục & Bảng giá dịch vụ · {periodLabel(filter)}</h2>
         <ExportButtons onExcel={exportExcel} />
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <StatCard title="Doanh thu dịch vụ" value={formatCurrency(summary.totalRevenue)} icon={TrendingUp} tone="navy" />
-        <StatCard title="Tổng lượt sử dụng" value={summary.totalCount} icon={Hash} tone="sky" />
-        <StatCard title="Dịch vụ bán chạy" value={summary.top?.name || '—'} subtitle={summary.top ? formatCurrency(summary.top.revenue) : ''} icon={Trophy} tone="amber" />
+        <StatCard title="Tổng số dịch vụ" value={summary.totalServices} icon={ConciergeBell} tone="navy" />
+        <StatCard title="Đang hoạt động" value={summary.activeServices} icon={CheckCircle2} tone="green" />
+        <StatCard title="Giá cao nhất" value={summary.highest?.name || '—'} subtitle={summary.highest ? formatCurrency(summary.highest.price) : ''} icon={Trophy} tone="amber" />
       </div>
-
-      <ChartCard title="Doanh thu theo dịch vụ" subtitle="Sắp xếp từ cao đến thấp">
-        <div style={{ height: Math.max(240, rows.length * 44) }}>
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={rows} layout="vertical" margin={{ top: 4, right: 16, left: 8, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#e2e8f0" />
-              <XAxis type="number" tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: '#94a3b8' }} tickFormatter={(v) => formatCompactVnd(v)} />
-              <YAxis type="category" dataKey="name" width={130} tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: '#475569' }} />
-              <Tooltip cursor={{ fill: '#f0f8ff' }} contentStyle={chartTooltipStyle} formatter={(v) => [formatCurrency(v), 'Doanh thu']} />
-              <Bar dataKey="revenue" fill="#2c4d90" radius={[0, 6, 6, 0]} maxBarSize={24} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      </ChartCard>
 
       <div className="card overflow-hidden">
         {rows.length === 0 ? (

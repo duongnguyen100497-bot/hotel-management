@@ -6,40 +6,40 @@ import StatCard from '../../components/dashboard/StatCard.jsx';
 import DataTable from '../../components/common/DataTable.jsx';
 import { ErrorState, LoadingState } from '../../components/common/StateViews.jsx';
 import useFetch from '../../../shared/hooks/useFetch.js';
+import { useToast } from '../../../shared/contexts/ToastContext.jsx';
 import reportService from '../../services/reportService.js';
-import { downloadCsv } from '../../utils/exportCsv.js';
-import { ExportButtons, periodLabel, periodSlug } from './ReportFilters.jsx';
+import { ExportButtons, periodLabel } from './ReportFilters.jsx';
 
 export default function OccupancyReport({ filter }) {
+  const toast = useToast();
   const fetcher = useCallback(() => reportService.getOccupancyReport(filter), [filter]);
   const { data, loading, error, reload } = useFetch(fetcher);
 
-  if (loading) return <LoadingState label="Đang tạo báo cáo công suất phòng..." />;
+  if (loading) return <LoadingState label="Đang tải báo cáo công suất phòng..." />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
 
   const { series, summary, totalRooms } = data;
 
-  const exportExcel = () =>
-    downloadCsv(
-      `bao-cao-cong-suat-phong-${periodSlug(filter)}.csv`,
-      [
-        { header: 'Kỳ', key: 'label' },
-        { header: 'Số phòng bán được (bình quân)', key: 'sold' },
-        { header: 'Công suất (%)', key: 'rate' },
-      ],
-      series,
-    );
+  const exportCsv = async () => {
+    try {
+      const filename = await reportService.exportReportCsv({ reportType: 'occupancy', filter });
+      toast.success(`Đã xuất tệp ${filename}`);
+    } catch (e) {
+      toast.error(e.message || 'Không thể xuất báo cáo CSV');
+    }
+  };
 
   const columns = [
     { key: 'label', header: filter.mode === 'day' ? 'Ngày' : filter.mode === 'month' ? 'Tháng' : 'Năm', render: (r) => <span className="font-medium">{r.label}</span> },
-    { key: 'sold', header: `Phòng bán được / ${totalRooms}`, className: 'text-right' },
+    { key: 'sold', header: 'Phòng-đêm đã bán', className: 'text-right' },
+    { key: 'availableRoomDays', header: 'Phòng-đêm khả dụng', hideBelow: 'sm', className: 'text-right' },
     {
       key: 'rate',
       header: 'Công suất',
       render: (r) => (
         <div className="flex items-center justify-end gap-3">
           <div className="hidden h-2 w-32 overflow-hidden rounded-full bg-slate-100 sm:block">
-            <div className="h-full rounded-full bg-navy-600" style={{ width: `${r.rate}%` }} />
+            <div className="h-full rounded-full bg-navy-600" style={{ width: `${Math.min(100, r.rate)}%` }} />
           </div>
           <span className="w-10 text-right font-semibold text-navy-900">{r.rate}%</span>
         </div>
@@ -51,14 +51,14 @@ export default function OccupancyReport({ filter }) {
     <div className="print-area space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">Báo cáo công suất phòng · {periodLabel(filter)}</h2>
-        <ExportButtons onExcel={exportExcel} />
+        <ExportButtons onExcel={exportCsv} />
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard title="Công suất trung bình" value={`${summary.average}%`} icon={Percent} tone="navy" />
         <StatCard title="Cao nhất" value={`${summary.max}%`} icon={ArrowUp} tone="green" />
         <StatCard title="Thấp nhất" value={`${summary.min}%`} icon={ArrowDown} tone="amber" />
-        <StatCard title="Tổng lượt phòng bán" value={summary.soldTotal} subtitle={`Trên ${totalRooms} phòng`} icon={BedDouble} tone="sky" />
+        <StatCard title="Tổng phòng-đêm bán" value={summary.soldTotal} subtitle={`Trên ${totalRooms} phòng`} icon={BedDouble} tone="sky" />
       </div>
 
       <ChartCard title="Biểu đồ công suất phòng" subtitle="Tỷ lệ lấp đầy theo kỳ (%)">
@@ -82,7 +82,7 @@ export default function OccupancyReport({ filter }) {
       </ChartCard>
 
       <div className="card overflow-hidden">
-        <DataTable columns={columns} data={series} rowKey="label" pageSize={12} />
+        <DataTable columns={columns} data={series} rowKey="periodKey" pageSize={12} />
       </div>
     </div>
   );

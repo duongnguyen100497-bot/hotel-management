@@ -1,18 +1,6 @@
 import { useCallback } from 'react';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Legend,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import { Globe2, Repeat, UserPlus, Users } from 'lucide-react';
+import { Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
+import { Globe2, Repeat, UserCheck, Users } from 'lucide-react';
 import ChartCard, { chartTooltipStyle } from '../../components/dashboard/ChartCard.jsx';
 import StatCard from '../../components/dashboard/StatCard.jsx';
 import DataTable from '../../components/common/DataTable.jsx';
@@ -30,20 +18,20 @@ export default function CustomerReport({ filter }) {
   const fetcher = useCallback(() => reportService.getCustomerReport(filter), [filter]);
   const { data, loading, error, reload } = useFetch(fetcher);
 
-  if (loading) return <LoadingState label="Đang tạo báo cáo khách hàng..." />;
+  if (loading) return <LoadingState label="Đang tải báo cáo khách hàng..." />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
 
-  const { series, nationalities, topCustomers, summary } = data;
+  const { cohort, nationalities, topCustomers, summary } = data;
 
   const exportExcel = () =>
     downloadCsv(
       `bao-cao-khach-hang-${periodSlug(filter)}.csv`,
       [
-        { header: 'Mã KH', key: 'id' },
         { header: 'Họ và tên', key: 'fullName' },
+        { header: 'Số điện thoại', key: 'phone' },
         { header: 'Quốc tịch', key: 'nationality' },
-        { header: 'Số lượt lưu trú', key: 'stays' },
-        { header: 'Tổng chi tiêu (VND)', key: 'spent' },
+        { header: 'Số lượt đặt phòng', key: 'stays' },
+        { header: 'Tổng giá trị đặt (VND)', key: 'spent' },
       ],
       topCustomers,
     );
@@ -57,13 +45,13 @@ export default function CustomerReport({ filter }) {
           <Avatar name={c.fullName} size={32} />
           <div>
             <p className="font-medium text-slate-800">{c.fullName}</p>
-            <p className="text-xs text-slate-400">{c.id}</p>
+            <p className="text-xs text-slate-400">{c.phone}</p>
           </div>
         </div>
       ),
     },
     { key: 'nationality', header: 'Quốc tịch', hideBelow: 'sm' },
-    { key: 'stays', header: 'Lượt lưu trú', className: 'text-right' },
+    { key: 'stays', header: 'Lượt đặt', className: 'text-right' },
     { key: 'spent', header: 'Tổng chi tiêu', className: 'text-right', render: (c) => <span className="font-semibold text-navy-900">{formatCurrency(c.spent)}</span> },
   ];
 
@@ -76,27 +64,28 @@ export default function CustomerReport({ filter }) {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard title="Tổng khách hàng" value={summary.totalCustomers} icon={Users} tone="navy" />
-        <StatCard title="Khách mới trong kỳ" value={summary.newInPeriod} icon={UserPlus} tone="sky" />
-        <StatCard title="Khách quay lại" value={summary.returning} subtitle="Từ 2 lượt lưu trú trở lên" icon={Repeat} tone="green" />
+        <StatCard title="Khách có thanh toán trong kỳ" value={summary.activePaidCustomers} icon={UserCheck} tone="sky" />
+        <StatCard
+          title="Khách quay lại"
+          value={`${summary.returning} (${summary.returningRatePercent}%)`}
+          subtitle={cohort ? `${cohort.windowStart} → ${cohort.windowEnd}` : 'Theo cohort thanh toán'}
+          icon={Repeat}
+          tone="green"
+        />
         <StatCard title="Khách quốc tế" value={summary.foreign} icon={Globe2} tone="amber" />
       </div>
 
+      {cohort?.cohortDefinitionNote && (
+        <p className="rounded-xl bg-sky-50 px-4 py-2.5 text-xs text-slate-600">{cohort.cohortDefinitionNote}</p>
+      )}
+
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
-        <ChartCard title="Lượt khách theo kỳ" subtitle="Khách mới và khách quay lại" className="xl:col-span-2">
-          <div className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={series} margin={{ top: 4, right: 4, left: -16, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: '#94a3b8' }} />
-                <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: '#94a3b8' }} />
-                <Tooltip cursor={{ fill: '#f0f8ff' }} contentStyle={chartTooltipStyle} />
-                <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="newGuests" name="Khách mới" fill="#2c4d90" radius={[4, 4, 0, 0]} maxBarSize={24} />
-                <Bar dataKey="returning" name="Khách quay lại" fill="#7cc8fb" radius={[4, 4, 0, 0]} maxBarSize={24} />
-              </BarChart>
-            </ResponsiveContainer>
+        <div className="card overflow-hidden xl:col-span-2">
+          <div className="border-b border-slate-100 px-4 py-3">
+            <h3 className="text-base font-semibold">Khách hàng chi tiêu nhiều nhất</h3>
           </div>
-        </ChartCard>
+          <DataTable columns={columns} data={topCustomers} />
+        </div>
 
         <ChartCard title="Quốc tịch" subtitle="Cơ cấu khách hàng">
           <div className="h-72">
@@ -113,13 +102,6 @@ export default function CustomerReport({ filter }) {
             </ResponsiveContainer>
           </div>
         </ChartCard>
-      </div>
-
-      <div className="card overflow-hidden">
-        <div className="border-b border-slate-100 px-4 py-3">
-          <h3 className="text-base font-semibold">Khách hàng chi tiêu nhiều nhất</h3>
-        </div>
-        <DataTable columns={columns} data={topCustomers} />
       </div>
     </div>
   );
