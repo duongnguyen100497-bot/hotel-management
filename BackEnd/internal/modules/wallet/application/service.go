@@ -248,7 +248,7 @@ func (s *Service) resolveWalletTargetCustomer(ctx context.Context, actor auth.Pr
 	if actor.UserID == uuid.Nil {
 		return uuid.Nil, apperror.Unauthenticated("authentication required")
 	}
-	if actor.Kind == "staff" {
+	if actor.Kind == "staff" || actor.Kind == "admin" {
 		if s.authz != nil {
 			if err := s.authz.Authorize(ctx, actor, "wallet.read"); err != nil {
 				return uuid.Nil, err

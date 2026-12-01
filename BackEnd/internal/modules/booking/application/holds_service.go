@@ -331,7 +331,7 @@ func (s *Service) ReleaseHold(ctx context.Context, actor auth.Principal, params 
 		})
 	}
 
-	isStaff := actor.Kind == "staff"
+	isStaff := actor.Kind == "staff" || actor.Kind == "admin"
 	var actorCustomerID uuid.UUID
 	if isStaff {
 		if s.authz != nil {
@@ -412,7 +412,7 @@ func (s *Service) ReleaseHold(ctx context.Context, actor auth.Principal, params 
 }
 
 func (s *Service) resolveBookingCustomer(ctx context.Context, actor auth.Principal, requestedCustomerID *uuid.UUID, staffPerm string) (uuid.UUID, error) {
-	if actor.Kind == "staff" {
+	if actor.Kind == "staff" || actor.Kind == "admin" {
 		if s.authz != nil {
 			if err := s.authz.Authorize(ctx, actor, staffPerm); err != nil {
 				return uuid.Nil, err

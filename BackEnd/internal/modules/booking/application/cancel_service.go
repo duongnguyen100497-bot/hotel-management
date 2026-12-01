@@ -68,7 +68,7 @@ func (s *Service) BatchCancelBookings(ctx context.Context, actor auth.Principal,
 }
 
 func (s *Service) cancelBookingsAtomic(ctx context.Context, actor auth.Principal, sortedIDs []uuid.UUID, reasonRaw string) ([]domain.Booking, error) {
-	isStaff := actor.Kind == "staff"
+	isStaff := actor.Kind == "staff" || actor.Kind == "admin"
 	var actorCustomerID uuid.UUID
 	if isStaff {
 		if s.authz != nil {

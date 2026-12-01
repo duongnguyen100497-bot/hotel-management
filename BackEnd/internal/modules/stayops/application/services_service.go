@@ -161,7 +161,7 @@ func (s *Service) ListStayServices(ctx context.Context, actor auth.Principal, st
 		return StayServicesSummary{}, err
 	}
 
-	if actor.Kind == "staff" {
+	if actor.Kind == "staff" || actor.Kind == "admin" {
 		if err := s.authorizeAny(ctx, actor, "stay.check_in", "stay.check_out", "stay.service.manage", "booking.read"); err != nil {
 			return StayServicesSummary{}, err
 		}

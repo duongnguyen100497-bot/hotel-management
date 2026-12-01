@@ -345,7 +345,7 @@ func (s *Service) GetInvoiceDetail(ctx context.Context, actor auth.Principal, in
 		return InvoiceDetail{}, err
 	}
 
-	if actor.Kind == "staff" {
+	if actor.Kind == "staff" || actor.Kind == "admin" {
 		if s.authz != nil {
 			if err := s.authz.Authorize(ctx, actor, "invoice.read"); err != nil {
 				return InvoiceDetail{}, err

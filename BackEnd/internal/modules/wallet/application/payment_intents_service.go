@@ -74,7 +74,7 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, actor auth.Principal,
 		return PaymentIntentResult{}, apperror.Validation("invalid payment intent request", fields...)
 	}
 
-	isStaff := actor.Kind == "staff"
+	isStaff := actor.Kind == "staff" || actor.Kind == "admin"
 	var actorCustomerID uuid.UUID
 	if isStaff {
 		if s.authz != nil {
@@ -384,7 +384,7 @@ func (s *Service) GetActivePaymentIntent(ctx context.Context, actor auth.Princip
 		})
 	}
 
-	isStaff := actor.Kind == "staff"
+	isStaff := actor.Kind == "staff" || actor.Kind == "admin"
 	var actorCustomerID uuid.UUID
 	if isStaff {
 		if s.authz != nil {
@@ -451,7 +451,7 @@ func (s *Service) CancelPaymentIntent(ctx context.Context, actor auth.Principal,
 		})
 	}
 
-	isStaff := actor.Kind == "staff"
+	isStaff := actor.Kind == "staff" || actor.Kind == "admin"
 	var actorCustomerID uuid.UUID
 	if isStaff {
 		if s.authz != nil {

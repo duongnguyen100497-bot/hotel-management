@@ -356,7 +356,7 @@ func (s *Service) GetBooking(ctx context.Context, actor auth.Principal, bookingI
 	if err != nil {
 		return domain.Booking{}, err
 	}
-	if actor.Kind == "staff" {
+	if actor.Kind == "staff" || actor.Kind == "admin" {
 		if s.authz != nil {
 			if err := s.authz.Authorize(ctx, actor, "booking.read"); err != nil {
 				return domain.Booking{}, err
