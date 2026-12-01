@@ -176,7 +176,19 @@ func (s *Service) creditBookingRefundLocked(
 	}
 
 	now := s.clk.Now()
-	newAvail := w.AvailableBalance.Add(amount)
+	actualCredit, capped := domain.ComputeCappedCredit(w.AvailableBalance, w.HeldBalance, amount)
+	if !actualCredit.GreaterThan(decimal.Zero) {
+		return RefundResult{}, apperror.Conflict("wallet balance has reached maximum storable limit")
+	}
+	refundNote := reason
+	if capped {
+		if refundNote != "" {
+			refundNote += " "
+		}
+		refundNote += fmt.Sprintf("[capped to max wallet balance; requested %s]", amount.String())
+	}
+
+	newAvail := w.AvailableBalance.Add(actualCredit)
 	updatedWallet, err := s.repo.UpdateWalletBalances(ctx, w.ID, newAvail, w.HeldBalance, now)
 	if err != nil {
 		return RefundResult{}, err
@@ -187,13 +199,13 @@ func (s *Service) creditBookingRefundLocked(
 		ID:             s.ids.NewUUID(),
 		WalletID:       w.ID,
 		EntryType:      domain.LedgerEntryRefundCredited,
-		Amount:         amount,
+		Amount:         actualCredit,
 		AvailableAfter: updatedWallet.AvailableBalance,
 		HeldAfter:      updatedWallet.HeldBalance,
 		ReferenceType:  "booking",
 		ReferenceID:    &bid,
 		IdempotencyKey: "refund:" + idempotencyKey,
-		Note:           reason,
+		Note:           refundNote,
 		CreatedBy:      actorID,
 		CreatedAt:      now,
 	})
@@ -206,8 +218,8 @@ func (s *Service) creditBookingRefundLocked(
 		BookingID:           bookingID,
 		CustomerID:          customerID,
 		WalletLedgerEntryID: ledgerEntry.ID,
-		Amount:              amount,
-		Reason:              reason,
+		Amount:              actualCredit,
+		Reason:              refundNote,
 		TriggerType:         triggerType,
 		IdempotencyKey:      idempotencyKey,
 		CreatedBy:           actorID,

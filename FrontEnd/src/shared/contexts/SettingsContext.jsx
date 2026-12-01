@@ -15,6 +15,7 @@ const DEFAULT_BACKEND_HOTEL = {
   individualHoldTtlMinutes: 15,
   groupHoldTtlMinutes: 30,
   freeCancelHours: 24,
+  depositMultiplier: 1,
   logoMediaId: null,
   logoUrl: '',
   logo: null,
@@ -69,6 +70,7 @@ export function SettingsProvider({ children }) {
       individualHoldTtlMinutes: Number(patch.individualHoldTtlMinutes),
       groupHoldTtlMinutes: Number(patch.groupHoldTtlMinutes),
       freeCancelHours: Number(patch.freeCancelHours),
+      depositMultiplier: Math.max(1, Math.round(Number(patch.depositMultiplier || 1))),
     };
     if (patch.logoMediaId) body.logoMediaId = patch.logoMediaId;
     if (patch.version !== undefined) body.version = patch.version;

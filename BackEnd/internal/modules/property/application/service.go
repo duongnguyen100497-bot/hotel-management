@@ -104,6 +104,7 @@ type UpdateSettingsParams struct {
 	IndividualHoldTTLMinutes int
 	GroupHoldTTLMinutes      int
 	FreeCancelHours          int
+	DepositMultiplier        int
 	LogoMediaID              *uuid.UUID
 	ExpectedVersion          int
 }
@@ -172,6 +173,18 @@ func (s *Service) GetSettings(ctx context.Context) (domain.HotelSettings, error)
 	return settings, nil
 }
 
+// GetDepositMultiplier returns the configured wallet deposit multiplier (>= 1).
+func (s *Service) GetDepositMultiplier(ctx context.Context) (int, error) {
+	settings, err := s.repo.GetHotelSettings(ctx)
+	if err != nil {
+		return 1, err
+	}
+	if settings.DepositMultiplier < 1 {
+		return 1, nil
+	}
+	return settings.DepositMultiplier, nil
+}
+
 // GetPublicSettings returns the public hotel settings view.
 func (s *Service) GetPublicSettings(ctx context.Context) (domain.PublicHotelSettings, error) {
 	settings, err := s.GetSettings(ctx)
@@ -202,6 +215,7 @@ func (s *Service) UpdateSettings(ctx context.Context, actor auth.Principal, para
 		IndividualHoldTTLMinutes: params.IndividualHoldTTLMinutes,
 		GroupHoldTTLMinutes:      params.GroupHoldTTLMinutes,
 		FreeCancelHours:          params.FreeCancelHours,
+		DepositMultiplier:        params.DepositMultiplier,
 		LogoMediaID:              params.LogoMediaID,
 	}
 	if err := candidate.NormalizeAndValidate(params.ExpectedVersion); err != nil {

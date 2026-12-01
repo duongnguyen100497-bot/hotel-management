@@ -49,6 +49,8 @@ type Config struct {
 
 	SePayWebhookSecret    string
 	SePayReceivingAccount string
+	SePayBankCode         string
+	SePayAccountName      string
 
 	SMTPHost string
 	SMTPPort int
@@ -186,6 +188,8 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		JWTRefreshTTL:         getDuration("JWT_REFRESH_TTL", 7*24*time.Hour),
 		SePayWebhookSecret:    requireString("SEPAY_WEBHOOK_SECRET"),
 		SePayReceivingAccount: getString("SEPAY_RECEIVING_ACCOUNT", ""),
+		SePayBankCode:         getString("SEPAY_BANK_CODE", "VCB"),
+		SePayAccountName:      getString("SEPAY_ACCOUNT_NAME", ""),
 		SMTPHost:              getString("SMTP_HOST", "localhost"),
 		SMTPPort:              getInt("SMTP_PORT", 1025),
 		SMTPUser:              getString("SMTP_USER", ""),

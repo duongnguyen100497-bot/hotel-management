@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	auditapp "github.com/trandinh0506/hotel-management/backend/internal/modules/audit/application"
 	"github.com/trandinh0506/hotel-management/backend/internal/modules/wallet/domain"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/apperror"
@@ -167,7 +168,16 @@ func (s *Service) ReconcileBankReceipt(ctx context.Context, actor auth.Principal
 				return err
 			}
 
-			newAvail := w.AvailableBalance.Add(receipt.Amount)
+			actualCredit, capped := domain.ComputeCappedCredit(w.AvailableBalance, w.HeldBalance, receipt.Amount)
+			if !actualCredit.GreaterThan(decimal.Zero) {
+				return apperror.Conflict("wallet balance has reached maximum storable limit")
+			}
+			recNote := note
+			if capped {
+				recNote += fmt.Sprintf(" [capped to max wallet balance; receipt %s]", receipt.Amount.String())
+			}
+
+			newAvail := w.AvailableBalance.Add(actualCredit)
 			uw, err := s.repo.UpdateWalletBalances(txCtx, w.ID, newAvail, w.HeldBalance, now)
 			if err != nil {
 				return err
@@ -178,13 +188,13 @@ func (s *Service) ReconcileBankReceipt(ctx context.Context, actor auth.Principal
 				ID:             s.ids.NewUUID(),
 				WalletID:       w.ID,
 				EntryType:      domain.LedgerEntrySepayDeposit,
-				Amount:         receipt.Amount,
+				Amount:         actualCredit,
 				AvailableAfter: uw.AvailableBalance,
 				HeldAfter:      uw.HeldBalance,
 				ReferenceType:  "bank_receipt",
 				ReferenceID:    &rid,
 				IdempotencyKey: "reconcile_receipt:" + receipt.ID.String(),
-				Note:           note,
+				Note:           recNote,
 				CreatedBy:      &actorID,
 				CreatedAt:      now,
 			})

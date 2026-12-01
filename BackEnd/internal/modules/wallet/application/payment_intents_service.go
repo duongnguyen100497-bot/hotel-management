@@ -552,6 +552,11 @@ func (s *Service) RunIntentExpiryWorker(ctx context.Context, interval time.Durat
 			} else if n > 0 {
 				s.logger.Info("expired overdue payment intents", slog.Int("count", n))
 			}
+			if n, err := s.ScanAndExpireTopupIntentsOnce(ctx, 50); err != nil {
+				s.logger.Warn("top-up intent expiry scan failed", slog.Any("error", err))
+			} else if n > 0 {
+				s.logger.Info("expired overdue wallet top-up intents", slog.Int("count", n))
+			}
 		}
 	}
 }

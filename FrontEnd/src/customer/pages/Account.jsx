@@ -1,8 +1,9 @@
 import { useCallback, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowDownLeft, ArrowUpRight, CalendarCheck, Loader2, Lock, Moon, RefreshCw, Trophy, Wallet } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, CalendarCheck, Loader2, Lock, Moon, PlusCircle, RefreshCw, Trophy, Wallet } from 'lucide-react';
 import AccountNav from '../components/AccountNav.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
+import TopupWalletModal from '../components/TopupWalletModal.jsx';
 import { FormAlert, PasswordMeter, TextField } from '../components/FormControls.jsx';
 import { ErrorBlock } from '../components/States.jsx';
 import { useCustomerAuth } from '../contexts/CustomerAuthContext.jsx';
@@ -144,6 +145,7 @@ function WalletTab() {
   const [withdrawNote, setWithdrawNote] = useState('');
   const [withdrawing, setWithdrawing] = useState(false);
   const [withdrawError, setWithdrawError] = useState('');
+  const [topupOpen, setTopupOpen] = useState(false);
 
   const load = useCallback(async () => {
     const [wallet, ledgerRes] = await Promise.all([
@@ -208,6 +210,13 @@ function WalletTab() {
           </div>
           <p className="mt-3 text-3xl font-extrabold">{formatCurrency(wallet?.availableBalance || 0)}</p>
           <p className="mt-1 text-xs text-sky-200/80">Dùng để thanh toán đặt phòng hoặc hóa đơn lưu trú</p>
+          <button
+            type="button"
+            onClick={() => setTopupOpen(true)}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-sm font-bold text-brand shadow-soft transition hover:bg-sky-50"
+          >
+            <PlusCircle size={16} className="text-accent" /> Nạp tiền vào ví
+          </button>
         </div>
 
         <div className="rounded-3xl border border-slate-100 bg-white p-6 shadow-soft">
@@ -224,7 +233,7 @@ function WalletTab() {
       <section className="rounded-3xl border border-slate-100 bg-white p-6 shadow-soft">
         <h2 className="text-lg font-bold text-brand">Rút tiền từ ví (Demo)</h2>
         <p className="mt-1 text-sm text-muted">
-          Mô phỏng rút tiền từ số dư khả dụng. Để nạp tiền vào ví, liên hệ quầy lễ tân hoặc nhận hoàn tiền tự động khi hủy phòng miễn phí.
+          Mô phỏng rút tiền từ số dư khả dụng. Bạn có thể bấm <strong>Nạp tiền vào ví</strong> ở trên để nạp tự động qua chuyển khoản SePay.
         </p>
         <form onSubmit={handleWithdraw} noValidate className="mt-4 grid gap-4 sm:grid-cols-3">
           {withdrawError && <div className="sm:col-span-3"><FormAlert>{withdrawError}</FormAlert></div>}
@@ -320,6 +329,13 @@ function WalletTab() {
           </div>
         )}
       </section>
+
+      <TopupWalletModal
+        open={topupOpen}
+        wallet={wallet}
+        onClose={() => setTopupOpen(false)}
+        onSuccess={refresh}
+      />
     </div>
   );
 }

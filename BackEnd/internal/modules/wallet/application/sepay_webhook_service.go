@@ -140,6 +140,15 @@ func (s *Service) HandleSePayWebhook(ctx context.Context, authHeader string, raw
 			return nil
 		}
 
+		if domain.IsTopupReference(parsedRef) {
+			finalReceipt, err := s.handleSePayTopupLocked(txCtx, receipt, parsedRef, payload.TransferAmount, now)
+			if err != nil {
+				return err
+			}
+			result = SePayWebhookResult{Success: true, Duplicate: false, Receipt: &finalReceipt}
+			return nil
+		}
+
 		intent, err := s.repo.GetPaymentIntentByBankReferenceForUpdate(txCtx, parsedRef)
 		if err != nil {
 			return err
@@ -366,27 +375,37 @@ func (s *Service) creditLateTransferLocked(ctx context.Context, receipt domain.B
 		return domain.BankReceipt{}, err
 	}
 
-	newAvail := w.AvailableBalance.Add(receipt.Amount)
-	updatedWallet, err := s.repo.UpdateWalletBalances(ctx, w.ID, newAvail, w.HeldBalance, ts)
-	if err != nil {
-		return domain.BankReceipt{}, err
+	actualCredit, capped := domain.ComputeCappedCredit(w.AvailableBalance, w.HeldBalance, receipt.Amount)
+	lateNote := fmt.Sprintf("late transfer for %s credited to customer wallet", intent.BankReference)
+	if capped {
+		lateNote += fmt.Sprintf(" [capped to max wallet balance; received %s]", receipt.Amount.String())
 	}
 
-	rid := receipt.ID
-	if _, err := s.repo.InsertWalletLedgerEntry(ctx, domain.LedgerEntry{
-		ID:             s.ids.NewUUID(),
-		WalletID:       w.ID,
-		EntryType:      domain.LedgerEntryLateTransferCredit,
-		Amount:         receipt.Amount,
-		AvailableAfter: updatedWallet.AvailableBalance,
-		HeldAfter:      updatedWallet.HeldBalance,
-		ReferenceType:  "bank_receipt",
-		ReferenceID:    &rid,
-		IdempotencyKey: "sepay_late:" + receipt.ProviderTxID,
-		Note:           fmt.Sprintf("late transfer for %s credited to customer wallet", intent.BankReference),
-		CreatedAt:      ts,
-	}); err != nil {
-		return domain.BankReceipt{}, err
+	updatedWallet := w
+	if actualCredit.GreaterThan(decimal.Zero) {
+		newAvail := w.AvailableBalance.Add(actualCredit)
+		var err error
+		updatedWallet, err = s.repo.UpdateWalletBalances(ctx, w.ID, newAvail, w.HeldBalance, ts)
+		if err != nil {
+			return domain.BankReceipt{}, err
+		}
+
+		rid := receipt.ID
+		if _, err := s.repo.InsertWalletLedgerEntry(ctx, domain.LedgerEntry{
+			ID:             s.ids.NewUUID(),
+			WalletID:       w.ID,
+			EntryType:      domain.LedgerEntryLateTransferCredit,
+			Amount:         actualCredit,
+			AvailableAfter: updatedWallet.AvailableBalance,
+			HeldAfter:      updatedWallet.HeldBalance,
+			ReferenceType:  "bank_receipt",
+			ReferenceID:    &rid,
+			IdempotencyKey: "sepay_late:" + receipt.ProviderTxID,
+			Note:           lateNote,
+			CreatedAt:      ts,
+		}); err != nil {
+			return domain.BankReceipt{}, err
+		}
 	}
 
 	iid := intent.ID
@@ -431,6 +450,140 @@ func (s *Service) creditLateTransferLocked(ctx context.Context, receipt domain.B
 		}
 	}
 
+	return updatedReceipt, nil
+}
+
+func (s *Service) handleSePayTopupLocked(
+	ctx context.Context,
+	receipt domain.BankReceipt,
+	parsedRef string,
+	transferAmount decimal.Decimal,
+	now time.Time,
+) (domain.BankReceipt, error) {
+	topup, err := s.repo.GetTopupIntentByBankReferenceForUpdate(ctx, parsedRef)
+	if err != nil {
+		return domain.BankReceipt{}, err
+	}
+	if topup == nil {
+		if err := s.recordReceiptAudit(ctx, receipt, "sepay.receipt_unmatched", map[string]any{
+			"reason":           "topup_intent_not_found",
+			"parsed_reference": parsedRef,
+			"amount":           receipt.Amount.String(),
+		}); err != nil {
+			return domain.BankReceipt{}, err
+		}
+		return receipt, nil
+	}
+
+	// Expire overdue awaiting_bank_transfer intent and route late transfer to unmatched for manual reconciliation.
+	if topup.Status == domain.TopupIntentStatusAwaitingBankTransfer && !topup.ExpiresAt.After(now) {
+		updatedTopup, err := s.repo.UpdateTopupIntentStatus(ctx, topup.ID, domain.TopupIntentStatusExpired, decimal.Zero, now)
+		if err != nil {
+			return domain.BankReceipt{}, err
+		}
+		topup = &updatedTopup
+	}
+
+	if topup.Status != domain.TopupIntentStatusAwaitingBankTransfer {
+		tid := topup.ID
+		updatedReceipt, err := s.repo.UpdateBankReceiptTopupOutcome(ctx, receipt.ID, domain.BankReceiptStatusUnmatched, &tid, nil)
+		if err != nil {
+			return domain.BankReceipt{}, err
+		}
+		if err := s.recordReceiptAudit(ctx, updatedReceipt, "sepay.receipt_unmatched", map[string]any{
+			"reason":          "topup_intent_not_active",
+			"topup_intent_id": topup.ID.String(),
+			"topup_status":    string(topup.Status),
+			"received_amount": transferAmount.String(),
+		}); err != nil {
+			return domain.BankReceipt{}, err
+		}
+		return updatedReceipt, nil
+	}
+
+	// Enforce minimum real transfer amount (2,000 VND); below minimum -> unmatched for manual review.
+	if transferAmount.LessThan(domain.MinRealDepositAmount) {
+		tid := topup.ID
+		updatedReceipt, err := s.repo.UpdateBankReceiptTopupOutcome(ctx, receipt.ID, domain.BankReceiptStatusUnmatched, &tid, nil)
+		if err != nil {
+			return domain.BankReceipt{}, err
+		}
+		if err := s.recordReceiptAudit(ctx, updatedReceipt, "sepay.receipt_unmatched", map[string]any{
+			"reason":          "below_min_real_deposit",
+			"topup_intent_id": topup.ID.String(),
+			"min_amount":      domain.MinRealDepositAmount.String(),
+			"received_amount": transferAmount.String(),
+		}); err != nil {
+			return domain.BankReceipt{}, err
+		}
+		return updatedReceipt, nil
+	}
+
+	// Flexible credit using snapshotted multiplier: rawCredit = transferAmount * topup.DepositMultiplier,
+	// capped to MaxWalletBalance (numeric(14,2)) to prevent DB overflow.
+	if _, err := s.EnsureWallet(ctx, topup.CustomerID); err != nil {
+		return domain.BankReceipt{}, err
+	}
+	w, err := s.repo.GetWalletByCustomerIDForUpdate(ctx, topup.CustomerID)
+	if err != nil {
+		return domain.BankReceipt{}, err
+	}
+
+	rawCredit := transferAmount.Mul(decimal.NewFromInt(int64(topup.DepositMultiplier)))
+	actualCredit, capped := domain.ComputeCappedCredit(w.AvailableBalance, w.HeldBalance, rawCredit)
+	note := fmt.Sprintf("SePay top-up %s (%s VND × %d)", topup.BankReference, transferAmount.StringFixed(0), topup.DepositMultiplier)
+	if capped {
+		note += fmt.Sprintf(" [capped to max wallet balance; raw %s]", rawCredit.String())
+	}
+
+	updatedWallet := w
+	if actualCredit.GreaterThan(decimal.Zero) {
+		newAvail := w.AvailableBalance.Add(actualCredit)
+		updatedWallet, err = s.repo.UpdateWalletBalances(ctx, w.ID, newAvail, w.HeldBalance, now)
+		if err != nil {
+			return domain.BankReceipt{}, err
+		}
+
+		tid := topup.ID
+		if _, err := s.repo.InsertWalletLedgerEntry(ctx, domain.LedgerEntry{
+			ID:             s.ids.NewUUID(),
+			WalletID:       w.ID,
+			EntryType:      domain.LedgerEntrySepayDeposit,
+			Amount:         actualCredit,
+			AvailableAfter: updatedWallet.AvailableBalance,
+			HeldAfter:      updatedWallet.HeldBalance,
+			ReferenceType:  "wallet_topup_intent",
+			ReferenceID:    &tid,
+			IdempotencyKey: "sepay_topup:" + receipt.ProviderTxID,
+			Note:           note,
+			CreatedAt:      now,
+		}); err != nil {
+			return domain.BankReceipt{}, err
+		}
+	}
+
+	if _, err := s.repo.UpdateTopupIntentStatus(ctx, topup.ID, domain.TopupIntentStatusPaid, actualCredit, now); err != nil {
+		return domain.BankReceipt{}, err
+	}
+
+	tid := topup.ID
+	cid := topup.CustomerID
+	updatedReceipt, err := s.repo.UpdateBankReceiptTopupOutcome(ctx, receipt.ID, domain.BankReceiptStatusMatched, &tid, &cid)
+	if err != nil {
+		return domain.BankReceipt{}, err
+	}
+
+	if err := s.recordReceiptAudit(ctx, updatedReceipt, "sepay.topup_credited", map[string]any{
+		"topup_intent_id":    topup.ID.String(),
+		"customer_id":        topup.CustomerID.String(),
+		"transfer_amount":    transferAmount.String(),
+		"deposit_multiplier": topup.DepositMultiplier,
+		"credited_amount":    actualCredit.String(),
+		"capped":             capped,
+		"available_balance":  updatedWallet.AvailableBalance.String(),
+	}); err != nil {
+		return domain.BankReceipt{}, err
+	}
 	return updatedReceipt, nil
 }
 

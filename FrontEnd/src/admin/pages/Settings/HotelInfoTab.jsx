@@ -27,6 +27,13 @@ const validate = (v) => ({
     required(v.freeCancelHours, 'Giờ hủy miễn phí'),
     nonNegativeNumber(v.freeCancelHours, 'Giờ hủy miễn phí'),
   ),
+  depositMultiplier: firstError(
+    required(v.depositMultiplier, 'Hệ số nạp ví'),
+    positiveNumber(v.depositMultiplier, 'Hệ số nạp ví'),
+    Number.isInteger(Number(v.depositMultiplier)) && Number(v.depositMultiplier) <= 1000000
+      ? ''
+      : 'Hệ số nạp phải là số nguyên từ 1 đến 1.000.000',
+  ),
 });
 
 function toFormValues(h) {
@@ -42,6 +49,7 @@ function toFormValues(h) {
     individualHoldTtlMinutes: String(h.individualHoldTtlMinutes ?? 15),
     groupHoldTtlMinutes: String(h.groupHoldTtlMinutes ?? 30),
     freeCancelHours: String(h.freeCancelHours ?? 24),
+    depositMultiplier: String(h.depositMultiplier ?? 1),
   };
 }
 
@@ -72,6 +80,7 @@ export default function HotelInfoTab() {
         individualHoldTtlMinutes: Number(v.individualHoldTtlMinutes),
         groupHoldTtlMinutes: Number(v.groupHoldTtlMinutes),
         freeCancelHours: Number(v.freeCancelHours),
+        depositMultiplier: Math.max(1, Math.round(Number(v.depositMultiplier || 1))),
         logoMediaId: hotel.logoMediaId || undefined,
         version: hotel.version,
       });
@@ -146,7 +155,19 @@ export default function HotelInfoTab() {
           onChange={handleChange}
           error={errors.freeCancelHours}
           hint="Hủy trước số giờ này được tự động hoàn 100% về ví"
-          className="sm:col-span-2"
+          required
+        />
+        <Input
+          label="Hệ số nạp ví SePay (x lần)"
+          name="depositMultiplier"
+          type="number"
+          min="1"
+          max="1000000"
+          step="1"
+          value={values.depositMultiplier}
+          onChange={handleChange}
+          error={errors.depositMultiplier}
+          hint={`VD: hệ số x${Math.max(1, Number(values.depositMultiplier) || 1)} → chuyển 2.000 ₫ sẽ cộng ${(2000 * Math.max(1, Number(values.depositMultiplier) || 1)).toLocaleString('vi-VN')} ₫ vào ví`}
           required
         />
       </div>

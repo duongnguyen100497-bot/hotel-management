@@ -82,27 +82,44 @@ type Repository interface {
 	SumRefundsByBookingID(ctx context.Context, bookingID uuid.UUID) (decimal.Decimal, error)
 	InsertRefund(ctx context.Context, refund domain.Refund) (domain.Refund, error)
 	GetRefundByIdempotencyKey(ctx context.Context, key string) (*domain.Refund, error)
+
+	InsertTopupIntent(ctx context.Context, intent domain.WalletTopupIntent) (domain.WalletTopupIntent, error)
+	GetTopupIntentByCustomerIdempotencyKey(ctx context.Context, customerID uuid.UUID, key string) (*domain.WalletTopupIntent, error)
+	GetActiveTopupIntentByCustomerForUpdate(ctx context.Context, customerID uuid.UUID) (*domain.WalletTopupIntent, error)
+	GetTopupIntentByIDForUpdate(ctx context.Context, id uuid.UUID) (domain.WalletTopupIntent, error)
+	GetTopupIntentByBankReferenceForUpdate(ctx context.Context, bankRef string) (*domain.WalletTopupIntent, error)
+	UpdateTopupIntentStatus(ctx context.Context, id uuid.UUID, status domain.TopupIntentStatus, creditedAmount decimal.Decimal, now time.Time) (domain.WalletTopupIntent, error)
+	ClaimExpiredTopupIntents(ctx context.Context, now time.Time, limit int) ([]domain.WalletTopupIntent, error)
+	UpdateBankReceiptTopupOutcome(ctx context.Context, id uuid.UUID, status domain.BankReceiptStatus, matchedTopupIntentID, creditedCustomerID *uuid.UUID) (domain.BankReceipt, error)
+}
+
+// DepositSettingsReader reads the admin-configured deposit multiplier from hotel_settings.
+type DepositSettingsReader interface {
+	GetDepositMultiplier(ctx context.Context) (int, error)
 }
 
 // SePayConfig holds SePay incoming webhook verification and receiving account settings.
 type SePayConfig struct {
 	WebhookSecret    string
 	ReceivingAccount string
+	BankCode         string
+	AccountName      string
 }
 
-// Service implements wallet, payment intent, SePay webhook, reconciliation, and refund workflows.
+// Service implements wallet, payment intent, top-up intent, SePay webhook, reconciliation, and refund workflows.
 type Service struct {
-	txRunner  db.TxRunner
-	repo      Repository
-	customers peopleapp.CustomerReader
-	bookings  bookingapp.BookingStatusService
-	authz     rbacapp.Authorizer
-	audit     auditapp.Recorder
-	outbox    auditapp.OutboxEnqueuer
-	sepay     SePayConfig
-	clk       clock.Clock
-	ids       id.Generator
-	logger    *slog.Logger
+	txRunner        db.TxRunner
+	repo            Repository
+	customers       peopleapp.CustomerReader
+	bookings        bookingapp.BookingStatusService
+	authz           rbacapp.Authorizer
+	audit           auditapp.Recorder
+	outbox          auditapp.OutboxEnqueuer
+	depositSettings DepositSettingsReader
+	sepay           SePayConfig
+	clk             clock.Clock
+	ids             id.Generator
+	logger          *slog.Logger
 }
 
 // Compile-time interface assertions.
@@ -143,12 +160,24 @@ func NewService(
 	}
 }
 
-// WithSePayConfig sets SePay webhook secret and receiving bank account.
+// WithSePayConfig sets SePay webhook secret and receiving bank account details.
 func (s *Service) WithSePayConfig(cfg SePayConfig) *Service {
+	bankCode := strings.TrimSpace(cfg.BankCode)
+	if bankCode == "" {
+		bankCode = "VCB"
+	}
 	s.sepay = SePayConfig{
 		WebhookSecret:    strings.TrimSpace(cfg.WebhookSecret),
 		ReceivingAccount: strings.TrimSpace(cfg.ReceivingAccount),
+		BankCode:         bankCode,
+		AccountName:      strings.TrimSpace(cfg.AccountName),
 	}
+	return s
+}
+
+// WithDepositSettingsReader wires the admin deposit multiplier settings reader.
+func (s *Service) WithDepositSettingsReader(reader DepositSettingsReader) *Service {
+	s.depositSettings = reader
 	return s
 }
 

@@ -56,9 +56,33 @@ function mapPaymentIntent(intent) {
   };
 }
 
+export const MIN_REAL_DEPOSIT_AMOUNT = 2000;
+export const MAX_WALLET_BALANCE = 999999999999;
+
+function mapTopupIntent(intent) {
+  if (!intent) return null;
+  return {
+    ...intent,
+    requestedWalletAmount: parseMoney(intent.requestedWalletAmount),
+    expectedTransferAmount: parseMoney(intent.expectedTransferAmount),
+    creditedWalletAmount: parseMoney(intent.creditedWalletAmount),
+    depositMultiplier: Number(intent.depositMultiplier || 1),
+  };
+}
+
+export function buildVietQrUrl({ bankCode = 'VCB', receivingAccount = '0000000000', amount = 0, reference = '', accountName = '' } = {}) {
+  const bank = encodeURIComponent(String(bankCode || 'VCB').trim());
+  const acc = encodeURIComponent(String(receivingAccount || '0000000000').trim());
+  const params = new URLSearchParams();
+  if (amount > 0) params.set('amount', String(Math.round(amount)));
+  if (reference) params.set('addInfo', String(reference).trim());
+  if (accountName) params.set('accountName', String(accountName).trim());
+  return `https://img.vietqr.io/image/${bank}-${acc}-compact2.png?${params.toString()}`;
+}
+
 export function buildDemoSepayCommand(intent) {
   const ref = String(intent?.bankReference || '').trim();
-  const amount = Math.round(parseMoney(intent?.bankAmount ?? 0));
+  const amount = Math.round(parseMoney(intent?.expectedTransferAmount ?? intent?.bankAmount ?? 0));
   const account = String(intent?.receivingAccount || '0000000000').trim();
   return `set -a && source BackEnd/.env && set +a && ./BackEnd/scripts/simulate-sepay.sh --scenario valid --ref ${ref} --amount ${amount} --account ${account}`;
 }
@@ -138,6 +162,27 @@ const walletService = {
   async cancelPaymentIntent(intentId) {
     const { data } = await api.post(`/payment-intents/${encodeURIComponent(intentId)}/cancel`);
     return mapPaymentIntent(data?.data || data);
+  },
+
+  async getActiveTopupIntent() {
+    const { data } = await api.get('/wallet/topup-intents/active');
+    return mapTopupIntent(data?.intent);
+  },
+
+  async createTopupIntent({ walletAmount }, idempotencyKey = createIdempotencyKey()) {
+    const payload = {
+      walletAmount: formatDecimalAmount(walletAmount),
+    };
+    const { data } = await api.post('/wallet/topup-intents', payload, withIdempotencyKey(idempotencyKey));
+    return {
+      intent: mapTopupIntent(data?.intent),
+      replayed: Boolean(data?.replayed),
+    };
+  },
+
+  async cancelTopupIntent(intentId) {
+    const { data } = await api.post(`/wallet/topup-intents/${encodeURIComponent(intentId)}/cancel`);
+    return mapTopupIntent(data?.data || data);
   },
 };
 

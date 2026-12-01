@@ -88,6 +88,7 @@ type updateHotelSettingsRequest struct {
 	IndividualHoldTTLMinutes int        `json:"individualHoldTtlMinutes"`
 	GroupHoldTTLMinutes      int        `json:"groupHoldTtlMinutes"`
 	FreeCancelHours          int        `json:"freeCancelHours"`
+	DepositMultiplier        int        `json:"depositMultiplier,omitempty"`
 	LogoMediaID              *uuid.UUID `json:"logoMediaId,omitempty"`
 	Version                  *int       `json:"version,omitempty"`
 }
@@ -166,6 +167,7 @@ func (h *Handler) handleUpdateHotelSettings(c *gin.Context) {
 		IndividualHoldTTLMinutes: req.IndividualHoldTTLMinutes,
 		GroupHoldTTLMinutes:      req.GroupHoldTTLMinutes,
 		FreeCancelHours:          req.FreeCancelHours,
+		DepositMultiplier:        req.DepositMultiplier,
 		LogoMediaID:              req.LogoMediaID,
 		ExpectedVersion:          expectedVersion,
 	})

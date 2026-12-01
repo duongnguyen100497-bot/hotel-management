@@ -48,6 +48,7 @@ type HotelSettings struct {
 	IndividualHoldTTLMinutes int        `json:"individualHoldTtlMinutes"`
 	GroupHoldTTLMinutes      int        `json:"groupHoldTtlMinutes"`
 	FreeCancelHours          int        `json:"freeCancelHours"`
+	DepositMultiplier        int        `json:"depositMultiplier"`
 	LogoMediaID              *uuid.UUID `json:"logoMediaId,omitempty"`
 	LogoURL                  string     `json:"logoUrl,omitempty"`
 	UpdatedAt                time.Time  `json:"updatedAt"`
@@ -67,11 +68,16 @@ type PublicHotelSettings struct {
 	IndividualHoldTTLMinutes int    `json:"individualHoldTtlMinutes"`
 	GroupHoldTTLMinutes      int    `json:"groupHoldTtlMinutes"`
 	FreeCancelHours          int    `json:"freeCancelHours"`
+	DepositMultiplier        int    `json:"depositMultiplier"`
 	LogoURL                  string `json:"logoUrl,omitempty"`
 }
 
 // ToPublic projects HotelSettings into PublicHotelSettings.
 func (s HotelSettings) ToPublic() PublicHotelSettings {
+	mult := s.DepositMultiplier
+	if mult < 1 {
+		mult = 1
+	}
 	return PublicHotelSettings{
 		Name:                     s.Name,
 		Address:                  s.Address,
@@ -84,6 +90,7 @@ func (s HotelSettings) ToPublic() PublicHotelSettings {
 		IndividualHoldTTLMinutes: s.IndividualHoldTTLMinutes,
 		GroupHoldTTLMinutes:      s.GroupHoldTTLMinutes,
 		FreeCancelHours:          s.FreeCancelHours,
+		DepositMultiplier:        mult,
 		LogoURL:                  s.LogoURL,
 	}
 }
@@ -202,6 +209,14 @@ func (s *HotelSettings) NormalizeAndValidate(expectedVersion int) error {
 		fields = append(fields, apperror.FieldError{
 			Field:   "freeCancelHours",
 			Message: "must be between 0 and 8760 hours",
+		})
+	}
+	if s.DepositMultiplier == 0 {
+		s.DepositMultiplier = 1
+	} else if s.DepositMultiplier < 1 || s.DepositMultiplier > 1000000 {
+		fields = append(fields, apperror.FieldError{
+			Field:   "depositMultiplier",
+			Message: "must be between 1 and 1000000",
 		})
 	}
 

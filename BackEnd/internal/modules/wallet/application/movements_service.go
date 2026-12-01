@@ -99,7 +99,19 @@ func (s *Service) ManualDeposit(ctx context.Context, actor auth.Principal, param
 			return nil
 		}
 
-		newAvail := w.AvailableBalance.Add(params.Amount)
+		actualCredit, capped := domain.ComputeCappedCredit(w.AvailableBalance, w.HeldBalance, params.Amount)
+		if !actualCredit.GreaterThan(decimal.Zero) {
+			return apperror.Conflict("wallet balance has reached maximum storable limit")
+		}
+		depositNote := strings.TrimSpace(params.Note)
+		if capped {
+			if depositNote != "" {
+				depositNote += " "
+			}
+			depositNote += fmt.Sprintf("[capped to max wallet balance; requested %s]", params.Amount.String())
+		}
+
+		newAvail := w.AvailableBalance.Add(actualCredit)
 		updatedWallet, err := s.repo.UpdateWalletBalances(txCtx, w.ID, newAvail, w.HeldBalance, now)
 		if err != nil {
 			return err
@@ -109,12 +121,12 @@ func (s *Service) ManualDeposit(ctx context.Context, actor auth.Principal, param
 			ID:             s.ids.NewUUID(),
 			WalletID:       w.ID,
 			EntryType:      domain.LedgerEntryManualDeposit,
-			Amount:         params.Amount,
+			Amount:         actualCredit,
 			AvailableAfter: updatedWallet.AvailableBalance,
 			HeldAfter:      updatedWallet.HeldBalance,
 			ReferenceType:  "manual_deposit",
 			IdempotencyKey: scopedKey,
-			Note:           strings.TrimSpace(params.Note),
+			Note:           depositNote,
 			CreatedBy:      &actorID,
 			CreatedAt:      now,
 		})

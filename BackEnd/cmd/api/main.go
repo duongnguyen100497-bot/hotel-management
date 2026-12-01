@@ -190,7 +190,10 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		WithSePayConfig(walletapp.SePayConfig{
 			WebhookSecret:    cfg.SePayWebhookSecret,
 			ReceivingAccount: cfg.SePayReceivingAccount,
+			BankCode:         cfg.SePayBankCode,
+			AccountName:      cfg.SePayAccountName,
 		}).
+		WithDepositSettingsReader(propertySvc).
 		WithLogger(logger)
 	peopleSvc.SetWalletProvisionerHook(walletSvc)
 	bookingSvc.SetLifecycleHook(walletSvc)

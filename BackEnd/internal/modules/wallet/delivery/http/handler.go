@@ -44,6 +44,9 @@ func (h *Handler) RegisterRoutes(api *gin.RouterGroup, authMiddleware gin.Handle
 		authed.GET("/wallet/ledger", h.handleListWalletLedger)
 		authed.POST("/wallet/deposits", h.handleManualDeposit)
 		authed.POST("/wallet/withdrawals", h.handleWithdrawDemo)
+		authed.POST("/wallet/topup-intents", h.handleCreateTopupIntent)
+		authed.GET("/wallet/topup-intents/active", h.handleGetActiveTopupIntent)
+		authed.POST("/wallet/topup-intents/:id/cancel", h.handleCancelTopupIntent)
 		authed.POST("/payment-intents", h.handleCreatePaymentIntent)
 		authed.GET("/payment-intents/active", h.handleGetActivePaymentIntent)
 		authed.POST("/payment-intents/:id/cancel", h.handleCancelPaymentIntent)
@@ -216,6 +219,87 @@ func (h *Handler) handleWithdrawDemo(c *gin.Context) {
 		status = http.StatusOK
 	}
 	platformhttp.WriteJSON(c, status, res)
+}
+
+type createTopupIntentRequest struct {
+	WalletAmount string `json:"walletAmount"`
+}
+
+func (h *Handler) handleCreateTopupIntent(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	var req createTopupIntentRequest
+	if err := platformhttp.DecodeJSON(c, &req); err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	walletAmount, err := money.Parse(strings.TrimSpace(req.WalletAmount))
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid walletAmount", apperror.FieldError{
+			Field:   "walletAmount",
+			Message: err.Error(),
+		}))
+		return
+	}
+
+	res, err := h.service.CreateTopupIntent(c.Request.Context(), actor, walletapp.CreateTopupIntentParams{
+		WalletAmount:   walletAmount,
+		IdempotencyKey: platformhttp.IdempotencyKey(c),
+	})
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	status := http.StatusCreated
+	if res.Replayed {
+		status = http.StatusOK
+	}
+	platformhttp.WriteJSON(c, status, res)
+}
+
+func (h *Handler) handleGetActiveTopupIntent(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	intent, err := h.service.GetActiveTopupIntent(c.Request.Context(), actor)
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, gin.H{"intent": intent})
+}
+
+func (h *Handler) handleCancelTopupIntent(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	intentID, err := uuid.Parse(strings.TrimSpace(c.Param("id")))
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid top-up intent id", apperror.FieldError{
+			Field:   "id",
+			Message: "must be a valid UUID",
+		}))
+		return
+	}
+
+	cancelled, err := h.service.CancelTopupIntent(c.Request.Context(), actor, intentID)
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, gin.H{"data": cancelled})
 }
 
 type createPaymentIntentRequest struct {
