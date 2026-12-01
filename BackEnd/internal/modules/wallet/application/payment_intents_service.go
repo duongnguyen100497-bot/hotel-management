@@ -368,6 +368,77 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, actor auth.Principal,
 	return result, err
 }
 
+// GetActivePaymentIntent returns the current awaiting_bank_transfer payment intent for a booking or booking group,
+// or nil if none is active. Overdue intents are expired on the fly so callers can immediately create a new one.
+func (s *Service) GetActivePaymentIntent(ctx context.Context, actor auth.Principal, bookingID, bookingGroupID *uuid.UUID) (*domain.PaymentIntent, error) {
+	if actor.UserID == uuid.Nil {
+		return nil, apperror.Unauthenticated("authentication required")
+	}
+
+	hasBooking := bookingID != nil && *bookingID != uuid.Nil
+	hasGroup := bookingGroupID != nil && *bookingGroupID != uuid.Nil
+	if hasBooking == hasGroup {
+		return nil, apperror.Validation("invalid payment intent query", apperror.FieldError{
+			Field:   "bookingId",
+			Message: "provide exactly one of bookingId or bookingGroupId",
+		})
+	}
+
+	isStaff := actor.Kind == "staff"
+	var actorCustomerID uuid.UUID
+	if isStaff {
+		if s.authz != nil {
+			if err := s.authz.Authorize(ctx, actor, "payment.record"); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		cust, err := s.customers.GetCustomerByUserID(ctx, actor.UserID)
+		if err != nil {
+			return nil, err
+		}
+		actorCustomerID = cust.ID
+	}
+
+	now := s.clk.Now()
+	var active *domain.PaymentIntent
+
+	err := s.txRunner.WithinTx(ctx, func(txCtx context.Context) error {
+		target, err := s.bookings.GetPayableTarget(txCtx, bookingID, bookingGroupID)
+		if err != nil {
+			return err
+		}
+		if !isStaff && target.CustomerID != actorCustomerID {
+			return apperror.Forbidden("you do not own the target booking")
+		}
+
+		lookupBookingID := uuid.Nil
+		if target.BookingID != nil {
+			lookupBookingID = *target.BookingID
+		}
+		intents, err := s.repo.FindActivePaymentIntentsByBookingOrGroupForUpdate(txCtx, lookupBookingID, target.BookingGroupID)
+		if err != nil {
+			return err
+		}
+		for _, intent := range intents {
+			if !intent.ExpiresAt.After(now) {
+				if _, err := s.cancelOrExpireIntentLocked(txCtx, intent, domain.PaymentIntentStatusExpired, domain.WalletHoldStatusExpired, nil, "payment intent expired", now); err != nil {
+					return err
+				}
+				continue
+			}
+			if intent.BankAmount.GreaterThan(decimal.Zero) {
+				intent.ReceivingAccount = s.sepay.ReceivingAccount
+			}
+			found := intent
+			active = &found
+			break
+		}
+		return nil
+	})
+	return active, err
+}
+
 // CancelPaymentIntent cancels an awaiting_bank_transfer intent and releases any active wallet hold.
 func (s *Service) CancelPaymentIntent(ctx context.Context, actor auth.Principal, intentID uuid.UUID) (domain.PaymentIntent, error) {
 	if actor.UserID == uuid.Nil {

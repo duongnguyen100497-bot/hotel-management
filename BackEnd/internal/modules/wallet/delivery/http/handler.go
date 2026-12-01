@@ -45,6 +45,7 @@ func (h *Handler) RegisterRoutes(api *gin.RouterGroup, authMiddleware gin.Handle
 		authed.POST("/wallet/deposits", h.handleManualDeposit)
 		authed.POST("/wallet/withdrawals", h.handleWithdrawDemo)
 		authed.POST("/payment-intents", h.handleCreatePaymentIntent)
+		authed.GET("/payment-intents/active", h.handleGetActivePaymentIntent)
 		authed.POST("/payment-intents/:id/cancel", h.handleCancelPaymentIntent)
 		authed.GET("/admin/bank-receipts", h.handleListBankReceipts)
 		authed.POST("/admin/bank-receipts/:id/reconcile", h.handleReconcileBankReceipt)
@@ -291,6 +292,32 @@ func (h *Handler) handleCreatePaymentIntent(c *gin.Context) {
 		status = http.StatusOK
 	}
 	platformhttp.WriteJSON(c, status, res)
+}
+
+func (h *Handler) handleGetActivePaymentIntent(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	bookingID, err := parseOptionalUUIDQuery(c, "bookingId")
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	groupID, err := parseOptionalUUIDQuery(c, "bookingGroupId")
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+
+	intent, err := h.service.GetActivePaymentIntent(c.Request.Context(), actor, bookingID, groupID)
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, gin.H{"intent": intent})
 }
 
 func (h *Handler) handleCancelPaymentIntent(c *gin.Context) {

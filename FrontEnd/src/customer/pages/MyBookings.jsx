@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CalendarX, Check, Clock, Copy, CreditCard, FileText, Info, KeyRound, Landmark, Loader2, MapPin, Phone, Wallet } from 'lucide-react';
 import AccountNav from '../components/AccountNav.jsx';
@@ -98,24 +98,51 @@ function PayPendingModal({ booking, onClose, onPaid }) {
   const toast = useToast();
   const [mode, setMode] = useState('wallet');
   const [submitting, setSubmitting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [loadingIntent, setLoadingIntent] = useState(true);
   const [intent, setIntent] = useState(null);
   const [copied, setCopied] = useState(false);
 
   const loadWallet = useCallback(() => walletService.getWallet().catch(() => null), []);
-  const { data: wallet, loading: walletLoading } = useFetch(loadWallet);
+  const { data: wallet, loading: walletLoading, reload: reloadWallet } = useFetch(loadWallet);
+
+  const bookingId = booking?.bookingGroupId ? undefined : booking?.id;
+  const bookingGroupId = booking?.bookingGroupId || undefined;
+
+  useEffect(() => {
+    if (!booking) return undefined;
+    let active = true;
+    setLoadingIntent(true);
+    setIntent(null);
+    customerBookingService
+      .getActivePaymentIntent({ bookingId, bookingGroupId })
+      .then((existing) => {
+        if (active && existing) setIntent(existing);
+      })
+      .catch(() => {
+        /* ignore lookup failure and let user create a new intent */
+      })
+      .finally(() => {
+        if (active) setLoadingIntent(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [booking, bookingId, bookingGroupId]);
 
   if (!booking) return null;
   const total = bookingGrandTotal(booking);
   const balance = parseMoney(wallet?.availableBalance ?? 0);
   const canWallet = balance >= total && total > 0;
+  const busy = submitting || cancelling;
 
   const submitPay = async () => {
     setSubmitting(true);
     try {
       const walletAmount = mode === 'wallet' ? total : 0;
       const res = await customerBookingService.createPaymentIntent({
-        bookingId: booking.bookingGroupId ? undefined : booking.id,
-        bookingGroupId: booking.bookingGroupId || undefined,
+        bookingId,
+        bookingGroupId,
         walletAmount,
       });
       if (res.intent?.status === 'paid') {
@@ -126,9 +153,34 @@ function PayPendingModal({ booking, onClose, onPaid }) {
         setIntent(res.intent);
       }
     } catch (e) {
+      if (e?.status === 409) {
+        const existing = await customerBookingService
+          .getActivePaymentIntent({ bookingId, bookingGroupId })
+          .catch(() => null);
+        if (existing) {
+          setIntent(existing);
+          toast.info('Đang hiển thị mã thanh toán đang hoạt động cho đơn này.');
+          return;
+        }
+      }
       toast.error(e.message || 'Không thể tạo yêu cầu thanh toán.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleCancelIntent = async () => {
+    if (!intent?.id) return;
+    setCancelling(true);
+    try {
+      await customerBookingService.cancelPaymentIntent(intent.id);
+      setIntent(null);
+      reloadWallet();
+      toast.success('Đã hủy mã thanh toán cũ. Bạn có thể chọn phương thức mới.');
+    } catch (e) {
+      toast.error(e.message || 'Không thể hủy mã thanh toán hiện tại.');
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -145,16 +197,24 @@ function PayPendingModal({ booking, onClose, onPaid }) {
   return (
     <Modal
       open
-      onClose={submitting ? undefined : onClose}
+      onClose={busy ? undefined : onClose}
       title={`Thanh toán đặt phòng ${booking.referenceCode}`}
       size="md"
       footer={
         intent ? (
-          <button type="button" className="c-btn-primary" onClick={() => { onPaid(); onClose(); }}>Đã hiểu</button>
+          <>
+            <button type="button" className="c-btn-outline" onClick={handleCancelIntent} disabled={busy}>
+              {cancelling && <Loader2 size={16} className="animate-spin" />}
+              Hủy mã & đổi phương thức
+            </button>
+            <button type="button" className="c-btn-primary" onClick={() => { onPaid(); onClose(); }} disabled={busy}>
+              Đã hiểu
+            </button>
+          </>
         ) : (
           <>
-            <button type="button" className="c-btn-outline" onClick={onClose} disabled={submitting}>Đóng</button>
-            <button type="button" className="c-btn-primary" onClick={submitPay} disabled={submitting || (mode === 'wallet' && !canWallet)}>
+            <button type="button" className="c-btn-outline" onClick={onClose} disabled={busy}>Đóng</button>
+            <button type="button" className="c-btn-primary" onClick={submitPay} disabled={busy || loadingIntent || (mode === 'wallet' && !canWallet)}>
               {submitting && <Loader2 size={16} className="animate-spin" />}
               {mode === 'wallet' ? `Trừ ví ${formatCurrency(total)}` : 'Tạo mã chuyển khoản SePay'}
             </button>
@@ -162,7 +222,12 @@ function PayPendingModal({ booking, onClose, onPaid }) {
         )
       }
     >
-      {intent ? (
+      {loadingIntent ? (
+        <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted">
+          <Loader2 size={16} className="animate-spin" />
+          Đang kiểm tra mã thanh toán hiện có…
+        </div>
+      ) : intent ? (
         <div className="space-y-3 text-sm">
           <p className="rounded-xl bg-amber-50 px-3 py-2 text-amber-800">
             Vui lòng chuyển khoản chính xác thông tin dưới đây để hệ thống tự động xác nhận đặt phòng:
@@ -181,7 +246,16 @@ function PayPendingModal({ booking, onClose, onPaid }) {
                 </span>
               }
             />
+            {intent.expiresAt && <Kv k="Hết hạn lúc" v={formatDateTime(intent.expiresAt)} />}
           </dl>
+          {intent.walletAmount > 0 && (
+            <p className="text-xs text-slate-600">
+              Đã tạm giữ <strong className="text-brand">{formatCurrency(intent.walletAmount)}</strong> từ ví của bạn. Nếu muốn đổi phương thức, bấm <strong>Hủy mã & đổi phương thức</strong> để hoàn lại tiền tạm giữ vào ví.
+            </p>
+          )}
+          <p className="text-xs text-muted">
+            Môi trường demo: có thể chạy <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">BackEnd/scripts/simulate-sepay.sh</code> với mã <strong>{intent.bankReference}</strong>.
+          </p>
         </div>
       ) : (
         <div className="space-y-4">

@@ -109,6 +109,15 @@ const walletService = {
     };
   },
 
+  async getActivePaymentIntent({ bookingId, bookingGroupId } = {}) {
+    if (USE_MOCK) return null;
+    const params = {};
+    if (bookingId) params.bookingId = bookingId;
+    if (bookingGroupId) params.bookingGroupId = bookingGroupId;
+    const { data } = await api.get('/payment-intents/active', { params });
+    return mapPaymentIntent(data?.intent);
+  },
+
   async createPaymentIntent({ bookingId, bookingGroupId, walletAmount = 0 }, idempotencyKey = createIdempotencyKey()) {
     const payload = {
       walletAmount: formatDecimalAmount(walletAmount),

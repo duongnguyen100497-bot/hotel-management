@@ -137,6 +137,10 @@ const customerBookingService = {
     };
   },
 
+  async getActivePaymentIntent({ bookingId, bookingGroupId }) {
+    return walletService.getActivePaymentIntent({ bookingId, bookingGroupId });
+  },
+
   async createPaymentIntent({ bookingId, bookingGroupId, walletAmount = 0 }, idempotencyKey = createIdempotencyKey()) {
     return walletService.createPaymentIntent({ bookingId, bookingGroupId, walletAmount }, idempotencyKey);
   },
