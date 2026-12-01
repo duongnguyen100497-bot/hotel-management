@@ -34,7 +34,7 @@ import customerBookingService, {
   toNationalityCode,
   validateGuest,
 } from '../services/customerBookingService.js';
-import walletService from '../../shared/services/walletService.js';
+import walletService, { buildDemoSepayCommand } from '../../shared/services/walletService.js';
 import { createIdempotencyKey } from '../../shared/services/api.js';
 import { BOOKING_POLICY } from '../data/bookingPolicy.js';
 import { CUSTOMER_ROUTES } from '../routes/paths.js';
@@ -95,6 +95,7 @@ function CopyButton({ value, label = 'Sao chép' }) {
     <button
       type="button"
       onClick={onCopy}
+      title={String(value || '')}
       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-brand hover:border-accent hover:text-accent"
     >
       {copied ? <Check size={13} className="text-success" /> : <Copy size={13} />}
@@ -575,9 +576,7 @@ export default function Booking() {
                 )}
 
                 <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-xs text-muted">
-                    Môi trường demo: có thể chạy <code className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px]">BackEnd/scripts/simulate-sepay.sh</code> với mã <strong>{intent.bankReference}</strong>.
-                  </p>
+                  <CopyButton value={buildDemoSepayCommand(intent)} label="Copy lệnh demo SePay" />
                   <button type="button" className="c-btn-primary c-btn-sm" onClick={checkPaymentStatus} disabled={checkingStatus}>
                     {checkingStatus ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
                     Kiểm tra trạng thái thanh toán

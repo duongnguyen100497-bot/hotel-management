@@ -13,7 +13,7 @@ import useFetch from '../../shared/hooks/useFetch.js';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
 import customerBookingService from '../services/customerBookingService.js';
 import invoiceService from '../../shared/services/invoiceService.js';
-import walletService from '../../shared/services/walletService.js';
+import walletService, { buildDemoSepayCommand } from '../../shared/services/walletService.js';
 import { CUSTOMER_ROUTES } from '../routes/paths.js';
 import { PAYMENT_STATUS } from '../../shared/utils/constants.js';
 import { STATUS_TABS, bookingGrandTotal, cancelEligibility, normalizeBookingStatus } from '../utils/bookingRules.js';
@@ -101,7 +101,7 @@ function PayPendingModal({ booking, onClose, onPaid }) {
   const [cancelling, setCancelling] = useState(false);
   const [loadingIntent, setLoadingIntent] = useState(true);
   const [intent, setIntent] = useState(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState('');
 
   const loadWallet = useCallback(() => walletService.getWallet().catch(() => null), []);
   const { data: wallet, loading: walletLoading, reload: reloadWallet } = useFetch(loadWallet);
@@ -184,11 +184,11 @@ function PayPendingModal({ booking, onClose, onPaid }) {
     }
   };
 
-  const copyRef = async (text) => {
+  const copyText = async (text, key) => {
     try {
       await navigator.clipboard.writeText(String(text || ''));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      setCopied(key);
+      setTimeout(() => setCopied((prev) => (prev === key ? '' : prev)), 1800);
     } catch {
       /* ignore */
     }
@@ -240,8 +240,8 @@ function PayPendingModal({ booking, onClose, onPaid }) {
               v={
                 <span className="inline-flex items-center gap-2">
                   <strong className="font-mono text-brand">{intent.bankReference}</strong>
-                  <button type="button" onClick={() => copyRef(intent.bankReference)} className="rounded border px-2 py-0.5 text-xs">
-                    {copied ? <Check size={12} className="inline text-success" /> : <Copy size={12} className="inline" />}
+                  <button type="button" onClick={() => copyText(intent.bankReference, 'ref')} className="rounded border px-2 py-0.5 text-xs">
+                    {copied === 'ref' ? <Check size={12} className="inline text-success" /> : <Copy size={12} className="inline" />}
                   </button>
                 </span>
               }
@@ -253,9 +253,17 @@ function PayPendingModal({ booking, onClose, onPaid }) {
               Đã tạm giữ <strong className="text-brand">{formatCurrency(intent.walletAmount)}</strong> từ ví của bạn. Nếu muốn đổi phương thức, bấm <strong>Hủy mã & đổi phương thức</strong> để hoàn lại tiền tạm giữ vào ví.
             </p>
           )}
-          <p className="text-xs text-muted">
-            Môi trường demo: có thể chạy <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]">BackEnd/scripts/simulate-sepay.sh</code> với mã <strong>{intent.bankReference}</strong>.
-          </p>
+          <div>
+            <button
+              type="button"
+              onClick={() => copyText(buildDemoSepayCommand(intent), 'demo')}
+              title={buildDemoSepayCommand(intent)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-brand hover:border-accent hover:text-accent"
+            >
+              {copied === 'demo' ? <Check size={13} className="text-success" /> : <Copy size={13} />}
+              {copied === 'demo' ? 'Đã chép lệnh demo SePay' : 'Copy lệnh demo SePay'}
+            </button>
+          </div>
         </div>
       ) : (
         <div className="space-y-4">

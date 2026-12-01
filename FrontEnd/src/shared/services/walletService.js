@@ -56,6 +56,13 @@ function mapPaymentIntent(intent) {
   };
 }
 
+export function buildDemoSepayCommand(intent) {
+  const ref = String(intent?.bankReference || '').trim();
+  const amount = Math.round(parseMoney(intent?.bankAmount ?? 0));
+  const account = String(intent?.receivingAccount || '0000000000').trim();
+  return `set -a && source BackEnd/.env && set +a && ./BackEnd/scripts/simulate-sepay.sh --scenario valid --ref ${ref} --amount ${amount} --account ${account}`;
+}
+
 const walletService = {
   async getWallet(customerId) {
     if (USE_MOCK) {
