@@ -2,12 +2,15 @@ package application
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	auditapp "github.com/trandinh0506/hotel-management/backend/internal/modules/audit/application"
@@ -80,9 +83,9 @@ type RBACPort interface {
 }
 
 // CreateEmployeeParams defines inputs for creating a new employee and provisioning their pending staff account.
-// Note: Admin never supplies a password; the employee sets their password via the single-use SMTP activation link.
+// Note: Admin never supplies a password or employeeCode; employeeCode is auto-generated as EMP-<TAG>-<RANDOM_6>,
+// and the employee sets their password via the single-use SMTP activation link.
 type CreateEmployeeParams struct {
-	EmployeeCode  string
 	FullName      string
 	Phone         string
 	Email         string
@@ -173,23 +176,106 @@ func NewService(
 	}
 }
 
+const (
+	employeeCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	employeeCodeRandLen  = 6
+	employeeCodeMaxRetry = 5
+)
+
+// resolveEmployeeCodeTag derives the role/position tag for EMP-<TAG>-<RANDOM_6>.
+// Priority for built-in RBAC roles: ADM > MGR > FD > ACC > custom role initials > position initials > STF.
+func resolveEmployeeCodeTag(roleCodes []string, positionTitle string) string {
+	normalized := make(map[string]struct{}, len(roleCodes))
+	for _, rc := range roleCodes {
+		c := strings.ToLower(strings.TrimSpace(rc))
+		if c != "" {
+			normalized[c] = struct{}{}
+		}
+	}
+	for _, entry := range []struct {
+		code string
+		tag  string
+	}{
+		{"system-administrator", "ADM"},
+		{"hotel-manager", "MGR"},
+		{"front-desk", "FD"},
+		{"accounting", "ACC"},
+	} {
+		if _, ok := normalized[entry.code]; ok {
+			return entry.tag
+		}
+	}
+
+	for _, rc := range roleCodes {
+		if tag := extractCodeInitials(rc); tag != "" {
+			return tag
+		}
+	}
+	if tag := extractCodeInitials(positionTitle); tag != "" {
+		return tag
+	}
+	return "STF"
+}
+
+func extractCodeInitials(raw string) string {
+	words := strings.FieldsFunc(strings.TrimSpace(raw), func(r rune) bool {
+		return r == '-' || r == '_' || unicode.IsSpace(r)
+	})
+	var b strings.Builder
+	for _, w := range words {
+		for _, r := range w {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+				b.WriteRune(unicode.ToUpper(r))
+				break
+			}
+		}
+		if b.Len() >= 4 {
+			break
+		}
+	}
+	if b.Len() >= 2 {
+		return b.String()
+	}
+	return ""
+}
+
+func generateEmployeeCode(tag string) (string, error) {
+	if strings.TrimSpace(tag) == "" {
+		tag = "STF"
+	}
+	buf := make([]byte, employeeCodeRandLen)
+	max := big.NewInt(int64(len(employeeCodeAlphabet)))
+	for i := range buf {
+		n, err := rand.Int(rand.Reader, max)
+		if err != nil {
+			return "", err
+		}
+		buf[i] = employeeCodeAlphabet[n.Int64()]
+	}
+	return fmt.Sprintf("EMP-%s-%s", tag, string(buf)), nil
+}
+
+func isEmployeeCodeUniqueViolation(err error) bool {
+	pgErr, ok := db.PgError(err)
+	if !ok || pgErr.Code != db.CodeUniqueViolation {
+		return false
+	}
+	return strings.Contains(strings.ToLower(pgErr.ConstraintName), "employee_code")
+}
+
 // CreateEmployee atomically creates a pending_activation staff user, issues an AES-256-GCM encrypted activation token,
-// assigns initial RBAC roles (subject to caller grantable-set rules), inserts the employee profile,
-// enqueues identity.employee_activation_requested in outbox_events, and records an audit event.
+// assigns initial RBAC roles (subject to caller grantable-set rules), auto-generates employeeCode (EMP-<TAG>-<RANDOM_6>),
+// inserts the employee profile, enqueues identity.employee_activation_requested in outbox_events, and records an audit event.
 func (s *Service) CreateEmployee(ctx context.Context, actor auth.Principal, params CreateEmployeeParams) (domain.Employee, error) {
 	if err := s.rbac.Authorize(ctx, actor, "employee.create"); err != nil {
 		return domain.Employee{}, err
 	}
-	code := strings.TrimSpace(params.EmployeeCode)
 	fullName := strings.TrimSpace(params.FullName)
 	phone := strings.TrimSpace(params.Phone)
 	email := strings.ToLower(strings.TrimSpace(params.Email))
 	position := strings.TrimSpace(params.PositionTitle)
 
 	var fields []apperror.FieldError
-	if code == "" {
-		fields = append(fields, apperror.FieldError{Field: "employeeCode", Message: "employeeCode is required"})
-	}
 	if fullName == "" {
 		fields = append(fields, apperror.FieldError{Field: "fullName", Message: "fullName is required"})
 	}
@@ -224,25 +310,45 @@ func (s *Service) CreateEmployee(ctx context.Context, actor auth.Principal, para
 			return err
 		}
 
-		emp, err := s.repo.CreateEmployee(txCtx, domain.Employee{
-			ID:               s.ids.NewUUID(),
-			UserID:           prov.User.ID,
-			EmployeeCode:     code,
-			FullName:         fullName,
-			Phone:            phone,
-			Email:            prov.User.Email,
-			PositionTitle:    position,
-			EmploymentStatus: domain.EmploymentStatusActive,
-			CreatedAt:        now,
-		})
-		if err != nil {
-			return err
-		}
-
 		roleCodes := make([]string, 0, len(assignedRoles))
 		for _, r := range assignedRoles {
 			roleCodes = append(roleCodes, r.Code)
 		}
+		codeTag := resolveEmployeeCodeTag(roleCodes, position)
+
+		var emp domain.Employee
+		var createErr error
+		for attempt := 0; attempt < employeeCodeMaxRetry; attempt++ {
+			code, genErr := generateEmployeeCode(codeTag)
+			if genErr != nil {
+				return apperror.Internal(genErr)
+			}
+			createErr = db.WithinSavepoint(txCtx, func(spCtx context.Context) error {
+				var err error
+				emp, err = s.repo.CreateEmployee(spCtx, domain.Employee{
+					ID:               s.ids.NewUUID(),
+					UserID:           prov.User.ID,
+					EmployeeCode:     code,
+					FullName:         fullName,
+					Phone:            phone,
+					Email:            prov.User.Email,
+					PositionTitle:    position,
+					EmploymentStatus: domain.EmploymentStatusActive,
+					CreatedAt:        now,
+				})
+				return err
+			})
+			if createErr == nil {
+				break
+			}
+			if !isEmployeeCodeUniqueViolation(createErr) {
+				return createErr
+			}
+		}
+		if createErr != nil {
+			return createErr
+		}
+
 		emp.AccountStatus = prov.User.Status
 		emp.Roles = roleCodes
 

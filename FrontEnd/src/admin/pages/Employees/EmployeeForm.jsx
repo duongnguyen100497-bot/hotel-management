@@ -7,7 +7,6 @@ import { POSITIONS } from '../../../shared/utils/constants.js';
 import { firstError, isEmail, isPhone, minLength, required } from '../../../shared/utils/validators.js';
 
 const EMPTY = {
-  employeeCode: '',
   fullName: '',
   phone: '',
   email: '',
@@ -15,12 +14,6 @@ const EMPTY = {
 };
 
 const validate = (v) => ({
-  employeeCode: firstError(
-    required(v.employeeCode, 'Mã nhân viên'),
-    /^[A-Za-z0-9_-]{3,24}$/.test(String(v.employeeCode || '').trim())
-      ? ''
-      : 'Mã NV gồm 3-24 ký tự: chữ, số, dấu - hoặc _',
-  ),
   fullName: firstError(required(v.fullName, 'Họ và tên'), minLength(v.fullName.trim(), 2, 'Họ và tên')),
   phone: firstError(required(v.phone, 'Số điện thoại'), isPhone(v.phone)),
   email: firstError(required(v.email, 'Email'), isEmail(v.email)),
@@ -39,7 +32,6 @@ export default function EmployeeForm({ open, employee, availableRoles = [], onCl
     setRoleError('');
     if (employee) {
       reset({
-        employeeCode: employee.employeeCode || '',
         fullName: employee.fullName || '',
         phone: employee.phone || '',
         email: employee.email || '',
@@ -69,7 +61,6 @@ export default function EmployeeForm({ open, employee, availableRoles = [], onCl
       const nextRoles = [...selectedRoles].sort().join(',');
 
       await onSubmit({
-        employeeCode: v.employeeCode.trim().toUpperCase(),
         fullName: v.fullName.trim(),
         phone: v.phone.replace(/[\s.-]/g, ''),
         email: v.email.trim().toLowerCase(),
@@ -107,17 +98,15 @@ export default function EmployeeForm({ open, employee, availableRoles = [], onCl
       }
     >
       <form id="employee-form" onSubmit={handleSubmit(submit)} noValidate className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Input
-          label="Mã nhân viên"
-          name="employeeCode"
-          value={values.employeeCode}
-          onChange={handleChange}
-          error={errors.employeeCode}
-          placeholder="VD: EMP-FD-02"
-          disabled={isEdit}
-          readOnly={isEdit}
-          required
-        />
+        {isEdit && (
+          <Input
+            label="Mã nhân viên"
+            name="employeeCode"
+            value={employee.employeeCode || ''}
+            disabled
+            readOnly
+          />
+        )}
         <Input
           label="Email đăng nhập"
           name="email"
@@ -126,6 +115,7 @@ export default function EmployeeForm({ open, employee, availableRoles = [], onCl
           onChange={handleChange}
           error={errors.email}
           placeholder="nhanvien@hotel.local"
+          className={isEdit ? '' : 'sm:col-span-2'}
           disabled={isEdit}
           readOnly={isEdit}
           required
@@ -197,7 +187,7 @@ export default function EmployeeForm({ open, employee, availableRoles = [], onCl
           <div className="flex items-start gap-2.5 rounded-xl border border-sky-100 bg-sky-50/70 px-3.5 py-3 text-xs text-navy-800 sm:col-span-2">
             <Mail size={16} className="mt-0.5 shrink-0 text-navy-600" />
             <span>
-              Không cần nhập mật khẩu. Sau khi tạo, hệ thống sẽ gửi email chứa liên kết kích hoạt tài khoản (hiệu lực 24 giờ) để nhân viên tự đặt mật khẩu lần đầu.
+              Mã nhân viên (VD: EMP-FD-XXXXXX) sẽ được hệ thống tự động tạo theo vai trò và gửi kèm email kích hoạt. Không cần nhập mật khẩu — hệ thống sẽ gửi liên kết kích hoạt tài khoản (hiệu lực 24 giờ) để nhân viên tự đặt mật khẩu lần đầu.
             </span>
           </div>
         )}

@@ -32,7 +32,6 @@ const employeeService = {
 
   async create(payload) {
     const body = {
-      employeeCode: payload.employeeCode.trim().toUpperCase(),
       fullName: payload.fullName.trim(),
       phone: payload.phone.replace(/[\s.-]/g, ''),
       email: payload.email.trim().toLowerCase(),

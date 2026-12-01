@@ -239,6 +239,7 @@ paths:
           description: Employee list
     post:
       summary: Create employee profile, pending staff user, and enqueue SMTP activation link
+      description: Creates a staff employee with server-generated UUID id and role-prefixed employeeCode (EMP-<TAG>-<RANDOM_6>); employeeCode must not be supplied in the request body.
       operationId: createEmployee
       tags:
         - People
@@ -246,9 +247,9 @@ paths:
         - BearerAuth: []
       responses:
         "201":
-          description: Employee created in pending_activation status
+          description: Employee created in pending_activation status with server-generated employeeCode
         "409":
-          description: Duplicate employee code or email
+          description: Duplicate email
 
   /api/v1/admin/employees/{id}:
     get:

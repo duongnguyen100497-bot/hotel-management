@@ -55,7 +55,6 @@ func (h *Handler) RegisterRoutes(api *gin.RouterGroup, authMiddleware gin.Handle
 }
 
 type createEmployeeRequest struct {
-	EmployeeCode  string      `json:"employeeCode"`
 	FullName      string      `json:"fullName"`
 	Phone         string      `json:"phone"`
 	Email         string      `json:"email"`
@@ -120,7 +119,6 @@ func (h *Handler) handleCreateEmployee(c *gin.Context) {
 		return
 	}
 	emp, err := h.svc.CreateEmployee(c.Request.Context(), actor, peopleapp.CreateEmployeeParams{
-		EmployeeCode:  req.EmployeeCode,
 		FullName:      req.FullName,
 		Phone:         req.Phone,
 		Email:         req.Email,

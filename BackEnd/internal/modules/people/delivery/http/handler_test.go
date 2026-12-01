@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	auditapp "github.com/trandinh0506/hotel-management/backend/internal/modules/audit/application"
 	auditpg "github.com/trandinh0506/hotel-management/backend/internal/modules/audit/persistence/postgres"
 	identityapp "github.com/trandinh0506/hotel-management/backend/internal/modules/identity/application"
@@ -140,9 +141,8 @@ func TestEmployeeCRUD_AtomicEmailActivationAndDeactivationFlow(t *testing.T) {
 
 	_, rootToken := loginAs("root@hotel.local", "RootPass123!")
 
-	// 1. Admin creates employee (NO password field accepted!) -> 201 Created in pending_activation status.
+	// 1. Admin creates employee (NO password or employeeCode field accepted!) -> 201 Created in pending_activation status.
 	createRes := doJSON(http.MethodPost, "/api/v1/admin/employees", map[string]any{
-		"employeeCode":  "EMP-001",
 		"fullName":      "Le Thi Reception",
 		"phone":         "0912345678",
 		"email":         "reception@hotel.local",
@@ -158,6 +158,12 @@ func TestEmployeeCRUD_AtomicEmailActivationAndDeactivationFlow(t *testing.T) {
 	}
 	if emp.AccountStatus != identityapp.UserStatusPendingActivation {
 		t.Fatalf("expected accountStatus=pending_activation, got %s", emp.AccountStatus)
+	}
+	if emp.ID == uuid.Nil {
+		t.Fatalf("expected non-nil UUID id for created employee")
+	}
+	if !regexp.MustCompile(`^EMP-FD-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$`).MatchString(emp.EmployeeCode) {
+		t.Fatalf("expected auto-generated employeeCode matching EMP-FD-<6>, got %q", emp.EmployeeCode)
 	}
 
 	// Verify outbox event payload has encryptedToken and never raw token.
