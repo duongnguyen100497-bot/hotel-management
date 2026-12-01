@@ -12,8 +12,10 @@ import { useToast } from '../../shared/contexts/ToastContext.jsx';
 import useFetch from '../../shared/hooks/useFetch.js';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
 import customerBookingService from '../services/customerBookingService.js';
+import invoiceService from '../../shared/services/invoiceService.js';
 import walletService from '../../shared/services/walletService.js';
 import { CUSTOMER_ROUTES } from '../routes/paths.js';
+import { PAYMENT_STATUS } from '../../shared/utils/constants.js';
 import { STATUS_TABS, bookingGrandTotal, cancelEligibility, normalizeBookingStatus } from '../utils/bookingRules.js';
 import { countNights } from '../utils/bookingSearch.js';
 import { formatCurrency, formatDate, formatDateTime, parseMoney } from '../../shared/utils/formatters.js';
@@ -78,7 +80,7 @@ function BookingCard({ b, checkInTime, freeCancelHours, onDetail, onInvoice, onG
             </button>
           )}
           <button type="button" className="c-btn-outline c-btn-sm" onClick={() => onDetail(b)}><Info size={14} /> Chi tiết</button>
-          <button type="button" className="c-btn-outline c-btn-sm" onClick={() => onInvoice(b)}><FileText size={14} /> Tạm tính</button>
+          <button type="button" className="c-btn-outline c-btn-sm" onClick={() => onInvoice(b)}><FileText size={14} /> Hóa đơn</button>
           {canGuide && <button type="button" className="c-btn-outline c-btn-sm" onClick={() => onGuide(b)}><KeyRound size={14} /> Hướng dẫn</button>}
           {canCancel && (
             <button type="button" className="c-btn-ghost c-btn-sm !text-danger hover:!bg-red-50" onClick={() => onCancel(b)}>
@@ -209,6 +211,64 @@ function PayPendingModal({ booking, onClose, onPaid }) {
   );
 }
 
+function CustomerInvoiceBody({ booking }) {
+  const load = useCallback(async () => {
+    const mine = await invoiceService.listMine({ limit: 50 }).catch(() => []);
+    const matched = mine.find((inv) => inv.bookingId === booking.id);
+    if (!matched) return null;
+    return invoiceService.getById(matched.id);
+  }, [booking.id]);
+
+  const { data: detail, loading, error } = useFetch(load);
+
+  if (loading) return <p role="status" className="py-6 text-center text-sm text-muted">Đang tải hóa đơn…</p>;
+  if (error) return <p role="alert" className="py-6 text-center text-sm text-danger">{error}</p>;
+
+  if (detail?.invoice) {
+    const inv = detail.invoice;
+    const lines = detail.lines || [];
+    const statusLabel = PAYMENT_STATUS[inv.status]?.label || inv.status;
+    return (
+      <div>
+        <div className="flex items-center justify-between">
+          <p className="font-mono text-sm font-semibold text-accent">{inv.referenceCode}</p>
+          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-brand">{statusLabel}</span>
+        </div>
+        <dl className="mt-3 divide-y divide-slate-100">
+          {lines.map((line) => (
+            <Kv
+              key={line.id || line.lineNo}
+              k={`${line.description} (${line.quantity})`}
+              v={formatCurrency(line.lineTotal)}
+            />
+          ))}
+          <Kv k="Tạm tính (chưa VAT)" v={formatCurrency(inv.subtotalAmount)} />
+          <Kv k="Thuế VAT" v={formatCurrency(inv.vatAmount)} />
+          <Kv k="Tổng hóa đơn" v={<strong className="text-base text-brand">{formatCurrency(inv.totalAmount)}</strong>} />
+          <Kv k="Đã thanh toán" v={<span className="text-success">{formatCurrency(inv.alreadyPaidAmount)}</span>} />
+          {inv.remainingDueAmount > 0 && (
+            <Kv k="Còn phải thanh toán" v={<strong className="text-amber-700">{formatCurrency(inv.remainingDueAmount)}</strong>} />
+          )}
+        </dl>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">
+        Hóa đơn chính thức được phát hành khi trả phòng. Dưới đây là chi tiết giá chốt tại thời điểm đặt phòng.
+      </p>
+      <dl className="mt-3 divide-y divide-slate-100">
+        <Kv k="Giá mỗi đêm" v={formatCurrency(booking.nightlyRateSnapshot || 0)} />
+        <Kv k="Tiền phòng (chưa VAT)" v={formatCurrency(booking.subtotalAmount ?? booking.total)} />
+        <Kv k={`Thuế VAT (${Math.round((booking.vatRateSnapshot || 0) * 100)}%)`} v={formatCurrency(booking.vatAmount ?? 0)} />
+        <Kv k="Tổng thanh toán" v={<strong className="text-base text-brand">{formatCurrency(bookingGrandTotal(booking))}</strong>} />
+      </dl>
+    </div>
+  );
+}
+
 export default function MyBookings() {
   useDocumentTitle('Đặt phòng của tôi');
   const { hotel } = useSettings();
@@ -332,20 +392,8 @@ export default function MyBookings() {
         )}
       </Modal>
 
-      <Modal open={Boolean(invoice)} onClose={() => setInvoice(null)} title={invoice ? `Chi tiết giá – ${invoice.referenceCode || invoice.id}` : ''} size="md" footer={<button type="button" className="c-btn-outline" onClick={() => setInvoice(null)}>Đóng</button>}>
-        {invoice && (
-          <div>
-            <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">
-              Hóa đơn chính thức được xuất khi trả phòng. Dưới đây là chi tiết giá chốt tại thời điểm đặt phòng.
-            </p>
-            <dl className="mt-3 divide-y divide-slate-100">
-              <Kv k="Giá mỗi đêm" v={formatCurrency(invoice.nightlyRateSnapshot || 0)} />
-              <Kv k="Tiền phòng (chưa VAT)" v={formatCurrency(invoice.subtotalAmount ?? invoice.total)} />
-              <Kv k={`Thuế VAT (${Math.round((invoice.vatRateSnapshot || 0) * 100)}%)`} v={formatCurrency(invoice.vatAmount ?? 0)} />
-              <Kv k="Tổng thanh toán" v={<strong className="text-base text-brand">{formatCurrency(bookingGrandTotal(invoice))}</strong>} />
-            </dl>
-          </div>
-        )}
+      <Modal open={Boolean(invoice)} onClose={() => setInvoice(null)} title={invoice ? `Hóa đơn – ${invoice.referenceCode || invoice.id}` : ''} size="md" footer={<button type="button" className="c-btn-outline" onClick={() => setInvoice(null)}>Đóng</button>}>
+        {invoice && <CustomerInvoiceBody booking={invoice} />}
       </Modal>
 
       <Modal open={Boolean(guide)} onClose={() => setGuide(null)} title="Hướng dẫn nhận phòng" size="md" footer={<button type="button" className="c-btn-outline" onClick={() => setGuide(null)}>Đóng</button>}>

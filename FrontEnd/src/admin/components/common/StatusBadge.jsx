@@ -33,7 +33,8 @@ export function BookingStatusBadge({ status }) {
 
 export function PaymentStatusBadge({ status }) {
   const meta = PAYMENT_STATUS[status];
-  return meta ? <Badge className={meta.badge}>{status}</Badge> : null;
+  if (!meta) return <Badge className="bg-slate-100 text-slate-600 ring-slate-500/20">{status || '—'}</Badge>;
+  return <Badge className={meta.badge}>{meta.label || status}</Badge>;
 }
 
 export function EmployeeStatusBadge({ status }) {

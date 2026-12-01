@@ -119,13 +119,32 @@ export const serviceCategoryLabel = (category) => {
 };
 
 /* ---------------- Hóa đơn ---------------- */
-export const PAYMENT_METHODS = ['Tiền mặt', 'Thẻ tín dụng', 'Chuyển khoản', 'Ví điện tử'];
+export const INVOICE_PAYMENT_METHODS = [
+  { value: 'cash', label: 'Tiền mặt' },
+  { value: 'bank_transfer', label: 'Chuyển khoản ngân hàng' },
+  { value: 'wallet', label: 'Ví khách hàng' },
+];
+
+export const invoicePaymentMethodLabel = (method) => {
+  const found = INVOICE_PAYMENT_METHODS.find((m) => m.value === method || m.label === method);
+  return found ? found.label : method || '—';
+};
+
+export const PAYMENT_METHODS = INVOICE_PAYMENT_METHODS.map((m) => m.label);
+
+const INVOICE_STATUS_META = {
+  issued: { label: 'Chưa thanh toán', badge: 'bg-amber-50 text-amber-700 ring-amber-600/20' },
+  partially_paid: { label: 'Thanh toán một phần', badge: 'bg-sky-50 text-sky-700 ring-sky-600/20' },
+  paid: { label: 'Đã thanh toán', badge: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' },
+};
 
 export const PAYMENT_STATUS = {
-  'Đã thanh toán': { badge: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' },
-  'Chưa thanh toán': { badge: 'bg-amber-50 text-amber-700 ring-amber-600/20' },
+  ...INVOICE_STATUS_META,
+  'Đã thanh toán': INVOICE_STATUS_META.paid,
+  'Chưa thanh toán': INVOICE_STATUS_META.issued,
+  'Thanh toán một phần': INVOICE_STATUS_META.partially_paid,
 };
-export const PAYMENT_STATUS_LIST = Object.keys(PAYMENT_STATUS);
+export const PAYMENT_STATUS_LIST = ['issued', 'partially_paid', 'paid'];
 
 /* ---------------- Nhân viên ---------------- */
 export const POSITIONS = ['Quản lý khách sạn', 'Nhân viên lễ tân', 'Buồng phòng', 'Nhân viên kế toán', 'Bảo vệ', 'Bếp'];

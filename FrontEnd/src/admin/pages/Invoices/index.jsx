@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Clock, CreditCard, Eye, Receipt, Wallet } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader.jsx';
 import SearchInput from '../../components/common/SearchInput.jsx';
@@ -7,79 +7,103 @@ import StatCard from '../../components/dashboard/StatCard.jsx';
 import { PaymentStatusBadge } from '../../components/common/StatusBadge.jsx';
 import { DataState } from '../../components/common/StateViews.jsx';
 import InvoiceDetailModal from './InvoiceDetailModal.jsx';
-import useCrud from '../../hooks/useCrud.js';
-import { useToast } from '../../../shared/contexts/ToastContext.jsx';
-import invoiceService, { invoiceTotal } from '../../../shared/services/invoiceService.js';
-import activityService from '../../services/activityService.js';
-import { PAYMENT_METHODS, PAYMENT_STATUS_LIST } from '../../../shared/utils/constants.js';
+import useFetch from '../../../shared/hooks/useFetch.js';
+import invoiceService from '../../../shared/services/invoiceService.js';
+import customerService from '../../../shared/services/customerService.js';
+import { PAYMENT_STATUS, PAYMENT_STATUS_LIST } from '../../../shared/utils/constants.js';
 import { formatCurrency, formatDate } from '../../../shared/utils/formatters.js';
-import { matchesSearch } from '../../utils/text.js';
 
 export default function Invoices() {
-  const toast = useToast();
-  const { items, loading, error, reload, update } = useCrud(invoiceService);
+  const loadInvoices = useCallback(() => invoiceService.getAll({ limit: 100 }), []);
+  const { data: rawInvoices, loading, error, reload, refresh } = useFetch(loadInvoices);
+  const customersQuery = useFetch(useCallback(() => customerService.getAll().catch(() => []), []));
 
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
-  const [method, setMethod] = useState('');
   const [detail, setDetail] = useState(null);
 
-  const filtered = useMemo(
+  const custMap = useMemo(() => new Map((customersQuery.data || []).map((c) => [c.id, c])), [customersQuery.data]);
+
+  const items = useMemo(
     () =>
-      items.filter(
-        (inv) =>
-          matchesSearch(inv, ['id', 'customerName', 'roomCode', 'bookingId'], search) &&
-          (!status || inv.paymentStatus === status) &&
-          (!method || inv.paymentMethod === method),
-      ),
-    [items, search, status, method],
+      (rawInvoices || []).map((inv) => {
+        const cust = custMap.get(inv.customerId);
+        return {
+          ...inv,
+          customerName: cust?.fullName || inv.customerName || 'Khách hàng',
+          customerPhone: cust?.phone || '',
+        };
+      }),
+    [rawInvoices, custMap],
   );
 
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return items.filter(
+      (inv) =>
+        (!q ||
+          (inv.referenceCode || '').toLowerCase().includes(q) ||
+          (inv.customerName || '').toLowerCase().includes(q) ||
+          (inv.customerPhone || '').includes(q) ||
+          (inv.bookingId || '').toLowerCase().includes(q)) &&
+        (!status || inv.status === status),
+    );
+  }, [items, search, status]);
+
   const stats = useMemo(() => {
-    const paid = items.filter((i) => i.paymentStatus === 'Đã thanh toán');
-    const unpaid = items.filter((i) => i.paymentStatus === 'Chưa thanh toán');
-    const sum = (list) => list.reduce((s, i) => s + invoiceTotal(i), 0);
-    return { paid: sum(paid), paidCount: paid.length, unpaid: sum(unpaid), unpaidCount: unpaid.length };
+    const totalCollected = items.reduce((s, i) => s + (i.alreadyPaidAmount || 0), 0);
+    const totalDue = items.reduce((s, i) => s + (i.remainingDueAmount || 0), 0);
+    const paidCount = items.filter((i) => i.status === 'paid').length;
+    const unpaidCount = items.filter((i) => i.status !== 'paid').length;
+    return { totalCollected, totalDue, paidCount, unpaidCount };
   }, [items]);
 
-  const hasFilter = Boolean(search || status || method);
-
-  const handlePay = async (invoice, paymentMethod) => {
-    try {
-      const updated = await update(invoice.id, {
-        paymentStatus: 'Đã thanh toán',
-        paymentMethod,
-        paidAt: new Date().toISOString(),
-      });
-      activityService.log('payment', `Thanh toán hóa đơn ${invoice.id} – ${invoice.customerName}`);
-      toast.success(`Đã ghi nhận thanh toán hóa đơn ${invoice.id}`);
-      setDetail(updated);
-    } catch (e) {
-      toast.error(e.message);
-    }
-  };
+  const hasFilter = Boolean(search || status);
 
   const columns = [
-    { key: 'id', header: 'Mã HĐ', render: (i) => <span className="font-semibold text-navy-800">{i.id}</span> },
+    {
+      key: 'referenceCode',
+      header: 'Mã HĐ',
+      render: (i) => <span className="font-mono text-xs font-semibold text-navy-800">{i.referenceCode}</span>,
+    },
     {
       key: 'customerName',
       header: 'Khách hàng',
       render: (i) => (
         <div>
           <p className="font-medium text-slate-800">{i.customerName}</p>
-          <p className="text-xs text-slate-400">
-            {i.bookingId} · Phòng {i.roomCode}
-          </p>
+          {i.customerPhone && <p className="text-xs text-slate-400">{i.customerPhone}</p>}
         </div>
       ),
     },
-    { key: 'createdAt', header: 'Ngày lập', hideBelow: 'lg', render: (i) => formatDate(i.createdAt) },
-    { key: 'roomCharge', header: 'Tiền phòng', hideBelow: 'xl', className: 'text-right', render: (i) => formatCurrency(i.roomCharge) },
-    { key: 'serviceCharge', header: 'Dịch vụ', hideBelow: 'xl', className: 'text-right', render: (i) => formatCurrency(i.serviceCharge) },
-    { key: 'surcharge', header: 'Phụ thu', hideBelow: 'xl', className: 'text-right', render: (i) => formatCurrency(i.surcharge) },
-    { key: 'total', header: 'Tổng tiền', className: 'text-right', render: (i) => <span className="font-semibold text-navy-900">{formatCurrency(invoiceTotal(i))}</span> },
-    { key: 'paymentMethod', header: 'Thanh toán', hideBelow: 'md' },
-    { key: 'paymentStatus', header: 'Trạng thái', render: (i) => <PaymentStatusBadge status={i.paymentStatus} /> },
+    { key: 'issuedAt', header: 'Ngày xuất', hideBelow: 'lg', render: (i) => formatDate(i.issuedAt || i.createdAt) },
+    { key: 'subtotalAmount', header: 'Tạm tính', hideBelow: 'xl', className: 'text-right', render: (i) => formatCurrency(i.subtotalAmount) },
+    { key: 'vatAmount', header: 'VAT', hideBelow: 'xl', className: 'text-right', render: (i) => formatCurrency(i.vatAmount) },
+    {
+      key: 'totalAmount',
+      header: 'Tổng cộng',
+      className: 'text-right',
+      render: (i) => <span className="font-semibold text-navy-900">{formatCurrency(i.totalAmount)}</span>,
+    },
+    {
+      key: 'alreadyPaidAmount',
+      header: 'Đã thu',
+      hideBelow: 'md',
+      className: 'text-right',
+      render: (i) => <span className="text-emerald-700">{formatCurrency(i.alreadyPaidAmount)}</span>,
+    },
+    {
+      key: 'remainingDueAmount',
+      header: 'Còn thiếu',
+      hideBelow: 'sm',
+      className: 'text-right',
+      render: (i) => (
+        <span className={i.remainingDueAmount > 0 ? 'font-semibold text-amber-700' : 'text-slate-400'}>
+          {formatCurrency(i.remainingDueAmount)}
+        </span>
+      ),
+    },
+    { key: 'status', header: 'Trạng thái', render: (i) => <PaymentStatusBadge status={i.status} /> },
     {
       key: 'actions',
       header: '',
@@ -89,8 +113,8 @@ export default function Invoices() {
           <button type="button" className="btn-icon" title="Xem chi tiết / In" onClick={() => setDetail(i)}>
             <Eye size={16} />
           </button>
-          {i.paymentStatus === 'Chưa thanh toán' && (
-            <button type="button" className="btn-icon text-amber-600" title="Thanh toán" onClick={() => setDetail(i)}>
+          {i.status !== 'paid' && (
+            <button type="button" className="btn-icon text-amber-600" title="Thu tiền tại quầy" onClick={() => setDetail(i)}>
               <CreditCard size={16} />
             </button>
           )}
@@ -104,27 +128,19 @@ export default function Invoices() {
       <PageHeader title="Hóa đơn & Thanh toán" description={`${items.length} hóa đơn`} />
 
       <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <StatCard title="Tổng hóa đơn" value={items.length} subtitle="Tất cả trạng thái" icon={Receipt} tone="navy" />
-        <StatCard title="Đã thu" value={formatCurrency(stats.paid)} subtitle={`${stats.paidCount} hóa đơn`} icon={Wallet} tone="green" />
-        <StatCard title="Chưa thu" value={formatCurrency(stats.unpaid)} subtitle={`${stats.unpaidCount} hóa đơn`} icon={Clock} tone="amber" />
+        <StatCard title="Tổng hóa đơn" value={items.length} subtitle={`${stats.paidCount} đã thanh toán đủ`} icon={Receipt} tone="navy" />
+        <StatCard title="Đã thu" value={formatCurrency(stats.totalCollected)} subtitle="Gồm trả trước & tại quầy" icon={Wallet} tone="green" />
+        <StatCard title="Còn phải thu" value={formatCurrency(stats.totalDue)} subtitle={`${stats.unpaidCount} hóa đơn chưa thu đủ`} icon={Clock} tone="amber" />
       </div>
 
       <div className="card overflow-hidden">
-        <div className="grid grid-cols-1 gap-3 border-b border-slate-100 p-4 sm:grid-cols-2 xl:grid-cols-4">
-          <SearchInput value={search} onChange={setSearch} placeholder="Tìm mã HĐ, khách hàng, phòng..." className="sm:col-span-2" />
+        <div className="grid grid-cols-1 gap-3 border-b border-slate-100 p-4 sm:grid-cols-3">
+          <SearchInput value={search} onChange={setSearch} placeholder="Tìm mã HĐ, khách hàng, SĐT..." className="sm:col-span-2" />
           <select className="input" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Lọc theo trạng thái">
             <option value="">Tất cả trạng thái</option>
             {PAYMENT_STATUS_LIST.map((s) => (
               <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-          <select className="input" value={method} onChange={(e) => setMethod(e.target.value)} aria-label="Lọc theo phương thức">
-            <option value="">Mọi phương thức</option>
-            {PAYMENT_METHODS.map((m) => (
-              <option key={m} value={m}>
-                {m}
+                {PAYMENT_STATUS[s]?.label || s}
               </option>
             ))}
           </select>
@@ -138,7 +154,7 @@ export default function Invoices() {
           emptyProps={{
             icon: Receipt,
             title: hasFilter ? 'Không tìm thấy hóa đơn' : 'Chưa có hóa đơn',
-            description: hasFilter ? 'Thử thay đổi từ khóa hoặc bộ lọc.' : 'Hóa đơn được tạo khi khách check-out.',
+            description: hasFilter ? 'Thử thay đổi từ khóa hoặc bộ lọc.' : 'Hóa đơn bất biến được phát hành tự động khi khách check-out.',
             action: hasFilter ? (
               <button
                 type="button"
@@ -146,7 +162,6 @@ export default function Invoices() {
                 onClick={() => {
                   setSearch('');
                   setStatus('');
-                  setMethod('');
                 }}
               >
                 Xóa bộ lọc
@@ -158,7 +173,7 @@ export default function Invoices() {
         </DataState>
       </div>
 
-      <InvoiceDetailModal invoice={detail} onClose={() => setDetail(null)} onPay={handlePay} />
+      <InvoiceDetailModal invoice={detail} onClose={() => setDetail(null)} onPaid={() => refresh()} />
     </div>
   );
 }
