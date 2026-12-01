@@ -54,17 +54,29 @@ export const ROOM_STATUS = {
 export const ROOM_STATUS_LIST = ['available', 'occupied', 'cleaning', 'maintenance'];
 
 /* ---------------- Đặt phòng ---------------- */
-export const BOOKING_STATUS = {
-  Pending: { label: 'Chờ xác nhận', badge: 'bg-amber-50 text-amber-700 ring-amber-600/20' },
-  Confirmed: { label: 'Đã xác nhận', badge: 'bg-sky-100 text-navy-700 ring-sky-500/20' },
-  'Checked-in': { label: 'Đang lưu trú', badge: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' },
-  'Checked-out': { label: 'Đã trả phòng', badge: 'bg-slate-100 text-slate-600 ring-slate-500/20' },
-  Cancelled: { label: 'Đã hủy', badge: 'bg-red-50 text-red-700 ring-red-600/20' },
+const BOOKING_STATUS_META = {
+  pending: { label: 'Chờ xác nhận', badge: 'bg-amber-50 text-amber-700 ring-amber-600/20' },
+  confirmed: { label: 'Đã xác nhận', badge: 'bg-sky-100 text-navy-700 ring-sky-500/20' },
+  checked_in: { label: 'Đang lưu trú', badge: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' },
+  checked_out: { label: 'Đã trả phòng', badge: 'bg-slate-100 text-slate-600 ring-slate-500/20' },
+  cancelled: { label: 'Đã hủy', badge: 'bg-red-50 text-red-700 ring-red-600/20' },
+  expired: { label: 'Hết hạn giữ phòng', badge: 'bg-slate-100 text-slate-500 ring-slate-400/20' },
 };
-export const BOOKING_STATUS_LIST = Object.keys(BOOKING_STATUS);
+
+export const BOOKING_STATUS = {
+  ...BOOKING_STATUS_META,
+  // Fallback aliases cho các màn hình chưa chuyển hoàn toàn ở Phase I-5/I-6
+  Pending: BOOKING_STATUS_META.pending,
+  Confirmed: BOOKING_STATUS_META.confirmed,
+  'Checked-in': BOOKING_STATUS_META.checked_in,
+  'Checked-out': BOOKING_STATUS_META.checked_out,
+  Cancelled: BOOKING_STATUS_META.cancelled,
+  Expired: BOOKING_STATUS_META.expired,
+};
+export const BOOKING_STATUS_LIST = ['pending', 'confirmed', 'checked_in', 'checked_out', 'cancelled', 'expired'];
 
 // Các trạng thái còn hiệu lực (đang chiếm phòng / chưa hoàn tất).
-export const ACTIVE_BOOKING_STATUSES = ['Pending', 'Confirmed', 'Checked-in'];
+export const ACTIVE_BOOKING_STATUSES = ['pending', 'confirmed', 'checked_in', 'Pending', 'Confirmed', 'Checked-in'];
 
 /* ---------------- Khách hàng ---------------- */
 export const NATIONALITY_OPTIONS = [

@@ -1,133 +1,253 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { CalendarX, Clock, FileText, Info, KeyRound, MapPin, Phone } from 'lucide-react';
+import { CalendarX, Check, Clock, Copy, CreditCard, FileText, Info, KeyRound, Landmark, Loader2, MapPin, Phone, Wallet } from 'lucide-react';
 import AccountNav from '../components/AccountNav.jsx';
-import { ROOM_CATALOG } from '../data/roomCatalog.js';
 import Photo from '../components/Photo.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import { EmptyBlock, ErrorBlock } from '../components/States.jsx';
 import Modal from '../components/Modal.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
-import { useCustomerAuth } from '../contexts/CustomerAuthContext.jsx';
 import { useSettings } from '../../shared/contexts/SettingsContext.jsx';
 import { useToast } from '../../shared/contexts/ToastContext.jsx';
 import useFetch from '../../shared/hooks/useFetch.js';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
 import customerBookingService from '../services/customerBookingService.js';
-import invoiceService, { invoiceTotal } from '../../shared/services/invoiceService.js';
+import walletService from '../../shared/services/walletService.js';
 import { CUSTOMER_ROUTES } from '../routes/paths.js';
-import { STATUS_TABS, bookingGrandTotal, cancelEligibility } from '../utils/bookingRules.js';
+import { STATUS_TABS, bookingGrandTotal, cancelEligibility, normalizeBookingStatus } from '../utils/bookingRules.js';
 import { countNights } from '../utils/bookingSearch.js';
-import { formatCurrency, formatDate, formatDateTime } from '../../shared/utils/formatters.js';
+import { formatCurrency, formatDate, formatDateTime, parseMoney } from '../../shared/utils/formatters.js';
 
 const Kv = ({ k, v }) => (
-  <div className="flex justify-between gap-4 py-2 text-sm"><dt className="text-muted">{k}</dt><dd className="text-right font-medium text-ink">{v || '—'}</dd></div>
+  <div className="flex justify-between gap-4 py-2 text-sm">
+    <dt className="text-muted">{k}</dt>
+    <dd className="text-right font-medium text-ink">{v || '—'}</dd>
+  </div>
 );
 
-function BookingCard({ b, checkInTime, onDetail, onInvoice, onGuide, onCancel }) {
-  const nights = countNights(b.checkIn, b.checkOut);
-  const rule = cancelEligibility(b, checkInTime);
-  const canGuide = b.status === 'Pending' || b.status === 'Confirmed' || b.status === 'Checked-in';
+function BookingCard({ b, checkInTime, freeCancelHours, onDetail, onInvoice, onGuide, onPay, onCancel }) {
+  const nights = b.nights || countNights(b.checkIn, b.checkOut);
+  const st = normalizeBookingStatus(b.status);
+  const rule = cancelEligibility(b, checkInTime, freeCancelHours);
+  const canGuide = st === 'pending' || st === 'confirmed' || st === 'checked_in';
+  const canPay = st === 'pending';
+  const canCancel = st === 'pending' || st === 'confirmed';
+
   return (
     <article className="overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-soft sm:flex">
-      <Photo src={ROOM_CATALOG[b.roomType]?.images?.[0]} variant={b.roomType.toLowerCase()} alt={`Phòng ${b.roomType}`} className="aspect-[16/9] w-full shrink-0 sm:aspect-auto sm:w-56" />
+      <Photo
+        src={b.roomImage}
+        variant={(b.roomTypeCode || 'standard').toLowerCase()}
+        alt={b.roomTypeName || 'Phòng nghỉ'}
+        className="aspect-[16/9] w-full shrink-0 sm:aspect-auto sm:w-56"
+      />
       <div className="flex flex-1 flex-col p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <p className="font-mono text-sm font-semibold text-accent">{b.id}</p>
-            <h3 className="mt-0.5 text-lg font-bold text-brand">Phòng {b.roomType}{b.roomCode ? <span className="font-normal text-muted"> ({b.roomCode})</span> : null}</h3>
+            <p className="font-mono text-sm font-semibold text-accent">{b.referenceCode || b.id}</p>
+            <h3 className="mt-0.5 text-lg font-bold text-brand">
+              {b.roomTypeName || 'Hạng phòng'}
+              {b.roomTypeCode ? <span className="ml-1.5 text-sm font-normal text-muted">({b.roomTypeCode})</span> : null}
+            </h3>
           </div>
           <StatusBadge status={b.status} />
         </div>
         <dl className="mt-3 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-3">
-          <div><dt className="text-xs text-muted">Nhận phòng</dt><dd className="font-medium">{formatDate(b.checkIn)}</dd></div>
-          <div><dt className="text-xs text-muted">Trả phòng</dt><dd className="font-medium">{formatDate(b.checkOut)}</dd></div>
-          <div><dt className="text-xs text-muted">Số đêm / Tổng tiền</dt><dd className="font-medium">{nights} đêm, {formatCurrency(bookingGrandTotal(b))}</dd></div>
+          <div>
+            <dt className="text-xs text-muted">Nhận phòng</dt>
+            <dd className="font-medium">{formatDate(b.checkIn)}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted">Trả phòng</dt>
+            <dd className="font-medium">{formatDate(b.checkOut)}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted">Số đêm / Tổng tiền</dt>
+            <dd className="font-medium">{nights} đêm, {formatCurrency(bookingGrandTotal(b))}</dd>
+          </div>
         </dl>
+        {st === 'pending' && b.expiresAt && (
+          <p className="mt-2 text-xs text-amber-700">
+            Hạn thanh toán: <strong>{formatDateTime(b.expiresAt)}</strong>
+          </p>
+        )}
         <div className="mt-auto flex flex-wrap gap-2 pt-5">
+          {canPay && (
+            <button type="button" className="c-btn-primary c-btn-sm" onClick={() => onPay(b)}>
+              <CreditCard size={14} /> Thanh toán ngay
+            </button>
+          )}
           <button type="button" className="c-btn-outline c-btn-sm" onClick={() => onDetail(b)}><Info size={14} /> Chi tiết</button>
-          <button type="button" className="c-btn-outline c-btn-sm" onClick={() => onInvoice(b)}><FileText size={14} /> Hóa đơn</button>
-          {canGuide && <button type="button" className="c-btn-outline c-btn-sm" onClick={() => onGuide(b)}><KeyRound size={14} /> Hướng dẫn nhận phòng</button>}
-          {(b.status === 'Pending' || b.status === 'Confirmed') && (
-            <button type="button" className="c-btn-ghost c-btn-sm !text-danger hover:!bg-red-50" onClick={() => onCancel(b)} aria-describedby={rule.ok ? undefined : `cancel-note-${b.id}`}><CalendarX size={14} /> Hủy đặt phòng</button>
+          <button type="button" className="c-btn-outline c-btn-sm" onClick={() => onInvoice(b)}><FileText size={14} /> Tạm tính</button>
+          {canGuide && <button type="button" className="c-btn-outline c-btn-sm" onClick={() => onGuide(b)}><KeyRound size={14} /> Hướng dẫn</button>}
+          {canCancel && (
+            <button type="button" className="c-btn-ghost c-btn-sm !text-danger hover:!bg-red-50" onClick={() => onCancel(b)}>
+              <CalendarX size={14} /> Hủy đặt phòng
+            </button>
           )}
         </div>
-        {(b.status === 'Pending' || b.status === 'Confirmed') && !rule.ok && <p id={`cancel-note-${b.id}`} className="mt-2 text-xs text-muted">{rule.reason}</p>}
+        {canCancel && <p className="mt-2 text-xs text-muted">{rule.reason}</p>}
       </div>
     </article>
   );
 }
 
-function InvoiceBody({ booking }) {
-  const load = useCallback(async () => (await invoiceService.getAll()).find((i) => i.bookingId === booking.id) || null, [booking.id]);
-  const { data: invoice, loading, error } = useFetch(load);
-  if (loading) return <p role="status" className="py-6 text-center text-sm text-muted">Đang tải hóa đơn…</p>;
-  if (error) return <p role="alert" className="py-6 text-center text-sm text-danger">{error}</p>;
+function PayPendingModal({ booking, onClose, onPaid }) {
+  const toast = useToast();
+  const [mode, setMode] = useState('wallet');
+  const [submitting, setSubmitting] = useState(false);
+  const [intent, setIntent] = useState(null);
+  const [copied, setCopied] = useState(false);
 
-  if (invoice) {
-    return (
-      <div>
-        <p className="font-mono text-sm font-semibold text-accent">{invoice.id}</p>
-        <dl className="mt-2 divide-y divide-slate-100">
-          <Kv k="Tiền phòng" v={formatCurrency(invoice.roomCharge)} />
-          {invoice.serviceItems.map((s) => <Kv key={s.name} k={`${s.name} × ${s.qty}`} v={formatCurrency(s.qty * s.price)} />)}
-          {invoice.surcharge > 0 && <Kv k="Phụ thu" v={formatCurrency(invoice.surcharge)} />}
-          <Kv k="Tổng cộng" v={<strong className="text-base text-brand">{formatCurrency(invoiceTotal(invoice))}</strong>} />
-          <Kv k="Hình thức thanh toán" v={invoice.paymentMethod} />
-          <Kv k="Trạng thái" v={invoice.paymentStatus} />
-        </dl>
-      </div>
-    );
-  }
-  const hasFees = booking.grandTotal != null;
+  const loadWallet = useCallback(() => walletService.getWallet().catch(() => null), []);
+  const { data: wallet, loading: walletLoading } = useFetch(loadWallet);
+
+  if (!booking) return null;
+  const total = bookingGrandTotal(booking);
+  const balance = parseMoney(wallet?.availableBalance ?? 0);
+  const canWallet = balance >= total && total > 0;
+
+  const submitPay = async () => {
+    setSubmitting(true);
+    try {
+      const walletAmount = mode === 'wallet' ? total : 0;
+      const res = await customerBookingService.createPaymentIntent({
+        bookingId: booking.bookingGroupId ? undefined : booking.id,
+        bookingGroupId: booking.bookingGroupId || undefined,
+        walletAmount,
+      });
+      if (res.intent?.status === 'paid') {
+        toast.success(`Đã thanh toán thành công cho ${booking.referenceCode}!`);
+        onPaid();
+        onClose();
+      } else {
+        setIntent(res.intent);
+      }
+    } catch (e) {
+      toast.error(e.message || 'Không thể tạo yêu cầu thanh toán.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const copyRef = async (text) => {
+    try {
+      await navigator.clipboard.writeText(String(text || ''));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      /* ignore */
+    }
+  };
+
   return (
-    <div>
-      <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">Hóa đơn chính thức được xuất khi trả phòng. Dưới đây là số tiền tạm tính cho đặt phòng này.</p>
-      <dl className="mt-3 divide-y divide-slate-100">
-        <Kv k="Tiền phòng" v={formatCurrency(booking.total)} />
-        {hasFees && <Kv k="Phí dịch vụ" v={formatCurrency(booking.serviceFee)} />}
-        {hasFees && <Kv k="Thuế VAT" v={formatCurrency(booking.vat)} />}
-        <Kv k="Tạm tính" v={<strong className="text-base text-brand">{formatCurrency(bookingGrandTotal(booking))}</strong>} />
-        <Kv k="Thanh toán" v={booking.paymentStatus || 'Chưa thanh toán'} />
-      </dl>
-    </div>
+    <Modal
+      open
+      onClose={submitting ? undefined : onClose}
+      title={`Thanh toán đặt phòng ${booking.referenceCode}`}
+      size="md"
+      footer={
+        intent ? (
+          <button type="button" className="c-btn-primary" onClick={() => { onPaid(); onClose(); }}>Đã hiểu</button>
+        ) : (
+          <>
+            <button type="button" className="c-btn-outline" onClick={onClose} disabled={submitting}>Đóng</button>
+            <button type="button" className="c-btn-primary" onClick={submitPay} disabled={submitting || (mode === 'wallet' && !canWallet)}>
+              {submitting && <Loader2 size={16} className="animate-spin" />}
+              {mode === 'wallet' ? `Trừ ví ${formatCurrency(total)}` : 'Tạo mã chuyển khoản SePay'}
+            </button>
+          </>
+        )
+      }
+    >
+      {intent ? (
+        <div className="space-y-3 text-sm">
+          <p className="rounded-xl bg-amber-50 px-3 py-2 text-amber-800">
+            Vui lòng chuyển khoản chính xác thông tin dưới đây để hệ thống tự động xác nhận đặt phòng:
+          </p>
+          <dl className="divide-y divide-slate-100">
+            <Kv k="Tài khoản nhận" v={<span className="font-mono font-bold">{intent.receivingAccount || '0000000000'}</span>} />
+            <Kv k="Số tiền" v={<strong className="text-accent">{formatCurrency(intent.bankAmount)}</strong>} />
+            <Kv
+              k="Nội dung CK"
+              v={
+                <span className="inline-flex items-center gap-2">
+                  <strong className="font-mono text-brand">{intent.bankReference}</strong>
+                  <button type="button" onClick={() => copyRef(intent.bankReference)} className="rounded border px-2 py-0.5 text-xs">
+                    {copied ? <Check size={12} className="inline text-success" /> : <Copy size={12} className="inline" />}
+                  </button>
+                </span>
+              }
+            />
+          </dl>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between rounded-xl bg-surface px-4 py-3 text-sm">
+            <span className="text-muted">Số tiền cần thanh toán</span>
+            <strong className="text-lg text-brand">{formatCurrency(total)}</strong>
+          </div>
+          <div className="flex items-center justify-between rounded-xl bg-surface px-4 py-3 text-sm">
+            <span className="text-muted">Số dư ví khả dụng</span>
+            <strong className="text-ink">{walletLoading ? 'Đang tải…' : formatCurrency(balance)}</strong>
+          </div>
+          <div className="space-y-2">
+            <label className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3.5 text-sm ${!canWallet ? 'cursor-not-allowed opacity-60' : mode === 'wallet' ? 'border-accent bg-accent-soft' : 'border-slate-200'}`}>
+              <input type="radio" name="paymode" checked={mode === 'wallet'} disabled={!canWallet} onChange={() => setMode('wallet')} />
+              <Wallet size={18} className="text-accent" />
+              <span>Thanh toán 100% bằng Ví {!canWallet && '(Không đủ số dư)'}</span>
+            </label>
+            <label className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3.5 text-sm ${mode === 'sepay' ? 'border-accent bg-accent-soft' : 'border-slate-200'}`}>
+              <input type="radio" name="paymode" checked={mode === 'sepay'} onChange={() => setMode('sepay')} />
+              <Landmark size={18} className="text-accent" />
+              <span>Chuyển khoản ngân hàng SePay</span>
+            </label>
+          </div>
+        </div>
+      )}
+    </Modal>
   );
 }
 
 export default function MyBookings() {
   useDocumentTitle('Đặt phòng của tôi');
-  const { customer } = useCustomerAuth();
   const { hotel } = useSettings();
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const rawTab = params.get('tab') === 'history' ? 'done' : params.get('tab');
   const tab = STATUS_TABS.some((t) => t.key === rawTab) ? rawTab : 'all';
 
-  const load = useCallback(() => customerBookingService.listMine(customer.id), [customer.id]);
+  const load = useCallback(() => customerBookingService.listMine(), []);
   const { data, loading, error, reload, refresh } = useFetch(load);
 
   const [detail, setDetail] = useState(null);
   const [invoice, setInvoice] = useState(null);
   const [guide, setGuide] = useState(null);
+  const [payTarget, setPayTarget] = useState(null);
   const [toCancel, setToCancel] = useState(null);
   const [cancelling, setCancelling] = useState(false);
 
   const bookings = data || [];
   const counts = useMemo(() => Object.fromEntries(STATUS_TABS.map((t) => [t.key, bookings.filter(t.match).length])), [bookings]);
   const shown = bookings.filter(STATUS_TABS.find((t) => t.key === tab).match);
+  const freeCancelHours = Number(hotel.freeCancelHours || 24);
 
-  // Kiểm tra chính sách ngay khi bấm: quá hạn thì báo lý do, không mở hộp xác nhận.
   const requestCancel = (b) => {
-    const rule = cancelEligibility(b, hotel.checkInTime);
-    if (rule.ok) setToCancel(b);
+    const rule = cancelEligibility(b, hotel.checkInTime, freeCancelHours);
+    if (rule.ok) setToCancel({ booking: b, rule });
     else toast.error(rule.reason);
   };
 
   const doCancel = async () => {
+    if (!toCancel) return;
     setCancelling(true);
     try {
-      await customerBookingService.cancelMine(customer.id, toCancel.id, hotel.checkInTime);
-      toast.success(`Đã hủy đặt phòng ${toCancel.id}`);
+      await customerBookingService.cancelMine(toCancel.booking.id);
+      toast.success(
+        toCancel.rule.freeRefund
+          ? `Đã hủy đặt phòng ${toCancel.booking.referenceCode}. Tiền đã thanh toán (nếu có) sẽ được hoàn 100% về ví.`
+          : `Đã hủy đặt phòng ${toCancel.booking.referenceCode}.`,
+      );
       setToCancel(null);
       refresh();
     } catch (e) {
@@ -147,9 +267,16 @@ export default function MyBookings() {
 
         <div role="tablist" aria-label="Lọc theo trạng thái" className="mt-6 flex gap-2 overflow-x-auto pb-1">
           {STATUS_TABS.map((t) => (
-            <button key={t.key} role="tab" type="button" aria-selected={tab === t.key} onClick={() => setParams(t.key === 'all' ? {} : { tab: t.key }, { replace: true })}
-              className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition ${tab === t.key ? 'bg-brand text-white' : 'bg-surface text-slate-600 hover:bg-accent-soft hover:text-accent'}`}>
-              {t.label}{!loading && <span className={`ml-1.5 ${tab === t.key ? 'text-sky-200' : 'text-muted'}`}>{counts[t.key]}</span>}
+            <button
+              key={t.key}
+              role="tab"
+              type="button"
+              aria-selected={tab === t.key}
+              onClick={() => setParams(t.key === 'all' ? {} : { tab: t.key }, { replace: true })}
+              className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition ${tab === t.key ? 'bg-brand text-white' : 'bg-surface text-slate-600 hover:bg-accent-soft hover:text-accent'}`}
+            >
+              {t.label}
+              {!loading && <span className={`ml-1.5 ${tab === t.key ? 'text-sky-200' : 'text-muted'}`}>{counts[t.key]}</span>}
             </button>
           ))}
         </div>
@@ -166,50 +293,92 @@ export default function MyBookings() {
               action={<Link to={CUSTOMER_ROUTES.ROOMS} className="c-btn-primary">Tìm phòng</Link>}
             />
           ) : (
-            shown.map((b) => <BookingCard key={b.id} b={b} checkInTime={hotel.checkInTime} onDetail={setDetail} onInvoice={setInvoice} onGuide={setGuide} onCancel={requestCancel} />)
+            shown.map((b) => (
+              <BookingCard
+                key={b.id}
+                b={b}
+                checkInTime={hotel.checkInTime}
+                freeCancelHours={freeCancelHours}
+                onDetail={setDetail}
+                onInvoice={setInvoice}
+                onGuide={setGuide}
+                onPay={setPayTarget}
+                onCancel={requestCancel}
+              />
+            ))
           )}
         </div>
       </section>
 
-      <Modal open={Boolean(detail)} onClose={() => setDetail(null)} title={detail ? `Đặt phòng ${detail.id}` : ''} size="md" footer={<button type="button" className="c-btn-outline" onClick={() => setDetail(null)}>Đóng</button>}>
+      <Modal open={Boolean(detail)} onClose={() => setDetail(null)} title={detail ? `Đặt phòng ${detail.referenceCode || detail.id}` : ''} size="md" footer={<button type="button" className="c-btn-outline" onClick={() => setDetail(null)}>Đóng</button>}>
         {detail && (
           <dl className="divide-y divide-slate-100">
             <Kv k="Trạng thái" v={<StatusBadge status={detail.status} />} />
-            <Kv k="Hạng phòng" v={`Phòng ${detail.roomType}${detail.roomCode ? ` (${detail.roomCode})` : ''}`} />
+            <Kv k="Hạng phòng" v={`${detail.roomTypeName || 'Hạng phòng'}${detail.roomTypeCode ? ` (${detail.roomTypeCode})` : ''}`} />
             <Kv k="Nhận phòng" v={`${formatDate(detail.checkIn)} từ ${hotel.checkInTime}`} />
             <Kv k="Trả phòng" v={`${formatDate(detail.checkOut)} trước ${hotel.checkOutTime}`} />
-            <Kv k="Số đêm" v={`${countNights(detail.checkIn, detail.checkOut)} đêm`} />
-            <Kv k="Số khách" v={detail.adults != null ? `${detail.adults} người lớn${detail.children ? `, ${detail.children} trẻ em` : ''}` : `${detail.guests} khách`} />
+            <Kv k="Số đêm" v={`${detail.nights || countNights(detail.checkIn, detail.checkOut)} đêm`} />
+            <Kv k="Số khách" v={`${detail.adults || 1} người lớn${detail.children ? `, ${detail.children} trẻ em` : ''}`} />
             <Kv k="Người nhận phòng" v={detail.customerName} />
             <Kv k="Điện thoại" v={detail.phone} />
             {detail.contactEmail && <Kv k="Email" v={detail.contactEmail} />}
-            <Kv k="Ghi chú" v={(detail.note || '').replace('[Đặt trực tuyến]', '').trim()} />
-            <Kv k="Thanh toán" v={detail.paymentMethod ? `${detail.paymentMethod}, ${detail.paymentStatus}` : '—'} />
-            <Kv k="Tổng tiền" v={<strong className="text-brand">{formatCurrency(bookingGrandTotal(detail))}</strong>} />
+            <Kv k="Yêu cầu đặc biệt" v={detail.specialRequest || detail.note} />
+            <Kv k="Tiền phòng (chưa VAT)" v={formatCurrency(detail.subtotalAmount ?? detail.total)} />
+            <Kv k={`Thuế VAT (${Math.round((detail.vatRateSnapshot || 0) * 100)}%)`} v={formatCurrency(detail.vatAmount ?? 0)} />
+            <Kv k="Tổng cộng" v={<strong className="text-brand">{formatCurrency(bookingGrandTotal(detail))}</strong>} />
+            {detail.cancelReason && <Kv k="Lý do hủy" v={detail.cancelReason} />}
             <Kv k="Ngày đặt" v={formatDateTime(detail.createdAt)} />
           </dl>
         )}
       </Modal>
 
-      <Modal open={Boolean(invoice)} onClose={() => setInvoice(null)} title={invoice ? `Hóa đơn, ${invoice.id}` : ''} size="md" footer={<button type="button" className="c-btn-outline" onClick={() => setInvoice(null)}>Đóng</button>}>
-        {invoice && <InvoiceBody booking={invoice} />}
+      <Modal open={Boolean(invoice)} onClose={() => setInvoice(null)} title={invoice ? `Chi tiết giá – ${invoice.referenceCode || invoice.id}` : ''} size="md" footer={<button type="button" className="c-btn-outline" onClick={() => setInvoice(null)}>Đóng</button>}>
+        {invoice && (
+          <div>
+            <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              Hóa đơn chính thức được xuất khi trả phòng. Dưới đây là chi tiết giá chốt tại thời điểm đặt phòng.
+            </p>
+            <dl className="mt-3 divide-y divide-slate-100">
+              <Kv k="Giá mỗi đêm" v={formatCurrency(invoice.nightlyRateSnapshot || 0)} />
+              <Kv k="Tiền phòng (chưa VAT)" v={formatCurrency(invoice.subtotalAmount ?? invoice.total)} />
+              <Kv k={`Thuế VAT (${Math.round((invoice.vatRateSnapshot || 0) * 100)}%)`} v={formatCurrency(invoice.vatAmount ?? 0)} />
+              <Kv k="Tổng thanh toán" v={<strong className="text-base text-brand">{formatCurrency(bookingGrandTotal(invoice))}</strong>} />
+            </dl>
+          </div>
+        )}
       </Modal>
 
       <Modal open={Boolean(guide)} onClose={() => setGuide(null)} title="Hướng dẫn nhận phòng" size="md" footer={<button type="button" className="c-btn-outline" onClick={() => setGuide(null)}>Đóng</button>}>
         {guide && (
           <ol className="space-y-4 text-sm text-slate-700">
             <li className="flex gap-3"><Clock size={18} className="mt-0.5 shrink-0 text-accent" /><span>Nhận phòng ngày <strong>{formatDate(guide.checkIn)}</strong> từ <strong>{hotel.checkInTime}</strong>. Trả phòng trước <strong>{hotel.checkOutTime}</strong> ngày {formatDate(guide.checkOut)}.</span></li>
-            <li className="flex gap-3"><KeyRound size={18} className="mt-0.5 shrink-0 text-accent" /><span>Đến quầy lễ tân, đọc mã đặt phòng <strong className="font-mono">{guide.id}</strong> và xuất trình CCCD/hộ chiếu của người nhận phòng ({guide.customerName}).</span></li>
+            <li className="flex gap-3"><KeyRound size={18} className="mt-0.5 shrink-0 text-accent" /><span>Đến quầy lễ tân, đọc mã đặt phòng <strong className="font-mono">{guide.referenceCode || guide.id}</strong> và xuất trình CCCD/hộ chiếu của người nhận phòng ({guide.customerName}).</span></li>
             <li className="flex gap-3"><MapPin size={18} className="mt-0.5 shrink-0 text-accent" /><span>{hotel.name}, {hotel.address}.</span></li>
             <li className="flex gap-3"><Phone size={18} className="mt-0.5 shrink-0 text-accent" /><span>Đến muộn hoặc cần hỗ trợ, gọi {hotel.phone}. Lễ tân phục vụ 24/7.</span></li>
-            {guide.status === 'Pending' && <li className="rounded-xl bg-amber-50 px-3 py-2 text-amber-800">Đặt phòng đang chờ khách sạn xác nhận. Bạn sẽ được liên hệ trước ngày nhận phòng.</li>}
+            {normalizeBookingStatus(guide.status) === 'pending' && (
+              <li className="rounded-xl bg-amber-50 px-3 py-2 text-amber-800">Đặt phòng đang chờ thanh toán / xác nhận. Hãy hoàn tất thanh toán trước thời hạn giữ phòng.</li>
+            )}
           </ol>
         )}
       </Modal>
 
-      <ConfirmDialog open={Boolean(toCancel)} danger loading={cancelling} title="Hủy đặt phòng" confirmText="Hủy đặt phòng" cancelText="Giữ đặt phòng"
-        message={toCancel ? `Bạn chắc chắn muốn hủy đặt phòng ${toCancel.id} (Phòng ${toCancel.roomType}, ${formatDate(toCancel.checkIn)})? Thao tác này không thể hoàn tác.` : ''}
-        onConfirm={doCancel} onCancel={() => setToCancel(null)} />
+      {payTarget && <PayPendingModal booking={payTarget} onClose={() => setPayTarget(null)} onPaid={refresh} />}
+
+      <ConfirmDialog
+        open={Boolean(toCancel)}
+        danger
+        loading={cancelling}
+        title="Hủy đặt phòng"
+        confirmText="Hủy đặt phòng"
+        cancelText="Giữ đặt phòng"
+        message={
+          toCancel
+            ? `Bạn chắc chắn muốn hủy đặt phòng ${toCancel.booking.referenceCode || toCancel.booking.id} (${formatDate(toCancel.booking.checkIn)})? ${toCancel.rule.reason}`
+            : ''
+        }
+        onConfirm={doCancel}
+        onCancel={() => setToCancel(null)}
+      />
     </div>
   );
 }

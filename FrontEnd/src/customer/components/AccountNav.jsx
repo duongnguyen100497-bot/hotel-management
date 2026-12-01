@@ -1,11 +1,12 @@
 import { Link, useNavigate } from 'react-router-dom';
-import { History, KeyRound, LayoutDashboard, LogOut, CalendarCheck, UserRound } from 'lucide-react';
+import { History, KeyRound, LayoutDashboard, LogOut, CalendarCheck, UserRound, Wallet } from 'lucide-react';
 import Avatar from './Avatar.jsx';
 import { useCustomerAuth } from '../contexts/CustomerAuthContext.jsx';
 import { CUSTOMER_ROUTES } from '../routes/paths.js';
 
 const ITEMS = [
   { key: 'overview', label: 'Tổng quan tài khoản', icon: LayoutDashboard, to: CUSTOMER_ROUTES.ACCOUNT },
+  { key: 'wallet', label: 'Ví của tôi', icon: Wallet, to: `${CUSTOMER_ROUTES.ACCOUNT}?tab=wallet` },
   { key: 'profile', label: 'Thông tin cá nhân', icon: UserRound, to: `${CUSTOMER_ROUTES.ACCOUNT}?tab=profile` },
   { key: 'bookings', label: 'Đặt phòng của tôi', icon: CalendarCheck, to: CUSTOMER_ROUTES.MY_BOOKINGS },
   { key: 'history', label: 'Lịch sử đặt phòng', icon: History, to: `${CUSTOMER_ROUTES.MY_BOOKINGS}?tab=done` },

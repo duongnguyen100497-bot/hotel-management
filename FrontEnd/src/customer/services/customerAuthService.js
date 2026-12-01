@@ -1,5 +1,4 @@
 import customerService from '../../shared/services/customerService.js';
-import { persistOnlineData } from '../../shared/services/onlineDataStore.js';
 import api, {
   USE_MOCK,
   clearAccessToken,
@@ -195,7 +194,6 @@ const customerAuthService = {
         createdAt: new Date().toISOString(),
       };
       saveAccounts([...accounts, account]);
-      persistOnlineData();
       this.startSession(account.id, true);
       return toMockView(account);
     }
@@ -287,7 +285,6 @@ const customerAuthService = {
         nationality: values.nationality,
         address: (values.address || '').trim(),
       });
-      persistOnlineData();
       return updated;
     }
 
