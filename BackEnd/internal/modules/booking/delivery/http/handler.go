@@ -32,6 +32,7 @@ func NewHandler(svc *bookingapp.Service, authorizer rbacapp.Authorizer) *Handler
 func (h *Handler) RegisterRoutes(api *gin.RouterGroup, authMiddleware gin.HandlerFunc) {
 	// Public availability & quote
 	api.POST("/availability/quote", h.handleAvailabilityQuote)
+	api.GET("/availability/rooms", h.handleListRoomAvailability)
 
 	secured := api.Group("")
 	if authMiddleware != nil {
@@ -82,6 +83,29 @@ func (h *Handler) handleAvailabilityQuote(c *gin.Context) {
 		return
 	}
 	platformhttp.WriteJSON(c, http.StatusOK, gin.H{"data": quote})
+}
+
+func (h *Handler) handleListRoomAvailability(c *gin.Context) {
+	rawRT := strings.TrimSpace(c.Query("roomTypeId"))
+	rtID, err := uuid.Parse(rawRT)
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid roomTypeId", apperror.FieldError{
+			Field:   "roomTypeId",
+			Message: "must be a valid UUID",
+		}))
+		return
+	}
+	res, err := h.svc.ListRoomAvailability(
+		c.Request.Context(),
+		rtID,
+		strings.TrimSpace(c.Query("checkIn")),
+		strings.TrimSpace(c.Query("checkOut")),
+	)
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, gin.H{"data": res})
 }
 
 type createHoldRequest struct {

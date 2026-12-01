@@ -147,10 +147,39 @@ func ParseStayRange(checkInRaw, checkOutRaw string, now time.Time, loc *time.Loc
 	return StayRange{CheckIn: inDate, CheckOut: outDate}, nil
 }
 
-// QuoteItemRequest represents a requested room type and quantity for an availability quote.
+// QuoteItemRequest represents a requested room type and quantity for an availability quote or hold.
 type QuoteItemRequest struct {
-	RoomTypeID uuid.UUID `json:"roomTypeId"`
-	RoomCount  int       `json:"roomCount"`
+	RoomTypeID uuid.UUID   `json:"roomTypeId"`
+	RoomCount  int         `json:"roomCount"`
+	RoomIDs    []uuid.UUID `json:"roomIds,omitempty"`
+}
+
+// RoomAvailabilityStatus describes a physical room's booking availability for a specific stay range.
+type RoomAvailabilityStatus string
+
+const (
+	RoomAvailabilityAvailable   RoomAvailabilityStatus = "available"
+	RoomAvailabilityHolding     RoomAvailabilityStatus = "holding"
+	RoomAvailabilityBooked      RoomAvailabilityStatus = "booked"
+	RoomAvailabilityMaintenance RoomAvailabilityStatus = "maintenance"
+)
+
+// RoomAvailabilityItem represents one physical room and its live availability status for a stay range.
+type RoomAvailabilityItem struct {
+	ID                 uuid.UUID              `json:"id"`
+	Code               string                 `json:"code"`
+	Floor              int                    `json:"floor"`
+	OperationalStatus  string                 `json:"operationalStatus"`
+	AvailabilityStatus RoomAvailabilityStatus `json:"availabilityStatus"`
+	Selectable         bool                   `json:"selectable"`
+}
+
+// RoomAvailabilityResult is the response payload of GET /api/v1/availability/rooms.
+type RoomAvailabilityResult struct {
+	RoomTypeID uuid.UUID              `json:"roomTypeId"`
+	CheckIn    string                 `json:"checkIn"`
+	CheckOut   string                 `json:"checkOut"`
+	Rooms      []RoomAvailabilityItem `json:"rooms"`
 }
 
 // AvailabilityQuoteItem holds availability and VAT-exclusive pricing breakdown for one room type.

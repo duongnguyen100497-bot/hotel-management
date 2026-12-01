@@ -111,6 +111,35 @@ func (s *Service) CreateHold(ctx context.Context, actor auth.Principal, params C
 		if err != nil {
 			return domain.HoldResult{}, err
 		}
+		if len(item.RoomIDs) > 0 {
+			if len(item.RoomIDs) != item.RoomCount {
+				return domain.HoldResult{}, apperror.Validation("roomIds count must match roomCount", apperror.FieldError{
+					Field:   "items.roomIds",
+					Message: "number of roomIds must equal roomCount",
+				})
+			}
+			byID := make(map[uuid.UUID]propertyapp.Room, len(rooms))
+			for _, rm := range rooms {
+				byID[rm.ID] = rm
+			}
+			seen := make(map[uuid.UUID]struct{}, len(item.RoomIDs))
+			filtered := make([]propertyapp.Room, 0, len(item.RoomIDs))
+			for _, rid := range item.RoomIDs {
+				if _, dup := seen[rid]; dup {
+					return domain.HoldResult{}, apperror.Validation("duplicate roomId in roomIds", apperror.FieldError{
+						Field:   "items.roomIds",
+						Message: "roomIds must not contain duplicates",
+					})
+				}
+				seen[rid] = struct{}{}
+				rm, ok := byID[rid]
+				if !ok {
+					return domain.HoldResult{}, apperror.Conflict("one or more selected rooms are not available for this room type")
+				}
+				filtered = append(filtered, rm)
+			}
+			rooms = filtered
+		}
 		sort.Slice(rooms, func(i, j int) bool {
 			return rooms[i].ID.String() < rooms[j].ID.String()
 		})

@@ -19,6 +19,7 @@ import {
 import SearchBooking from '../components/SearchBooking.jsx';
 import BookingStepper from '../components/BookingStepper.jsx';
 import PriceSummary from '../components/PriceSummary.jsx';
+import RoomPickerGrid from '../components/RoomPickerGrid.jsx';
 import { TextField } from '../components/FormControls.jsx';
 import { EmptyBlock, ErrorBlock } from '../components/States.jsx';
 import { useCustomerAuth } from '../contexts/CustomerAuthContext.jsx';
@@ -35,9 +36,10 @@ import customerBookingService, {
 } from '../services/customerBookingService.js';
 import walletService from '../../shared/services/walletService.js';
 import { createIdempotencyKey } from '../../shared/services/api.js';
+import { BOOKING_POLICY } from '../data/bookingPolicy.js';
 import { CUSTOMER_ROUTES } from '../routes/paths.js';
 import { NATIONALITY_OPTIONS, nationalityLabel } from '../../shared/utils/constants.js';
-import { countNights, queryToSearch, searchToQuery, validateSearch } from '../utils/bookingSearch.js';
+import { countNights, queryToSearch, searchToQuery, totalGuests, validateSearch } from '../utils/bookingSearch.js';
 import { formatCurrency, formatDate, parseMoney } from '../../shared/utils/formatters.js';
 
 function useCountdown(expiresAt) {
@@ -120,6 +122,14 @@ export default function Booking() {
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [quoteError, setQuoteError] = useState('');
 
+  // Danh sách phòng vật lý theo lịch [checkIn, checkOut) + danh sách phòng khách chọn
+  const [roomList, setRoomList] = useState([]);
+  const [roomsLoading, setRoomsLoading] = useState(false);
+  const [roomsError, setRoomsError] = useState('');
+  const [selectedRoomIds, setSelectedRoomIds] = useState([]);
+  const [roomsRefreshTick, setRoomsRefreshTick] = useState(0);
+  const preselectedRef = useRef(false);
+
   const [guest, setGuest] = useState(() => ({
     fullName: customer?.fullName || '',
     email: account?.email || '',
@@ -156,12 +166,60 @@ export default function Booking() {
   const holdTimer = useCountdown(hold?.expiresAt);
   const intentTimer = useCountdown(outcome?.intent?.expiresAt);
 
-  // Tải báo giá thật từ POST /api/v1/availability/quote
-  const searchErrors = validateSearch(search);
+  // Kiểm tra ngày nhận/trả phòng (không phụ thuộc search.rooms vì số phòng chọn ở bảng bên dưới)
+  const searchErrors = validateSearch({ ...search, rooms: 1 });
   const searchOk = Object.keys(searchErrors).length === 0;
+  const effectiveRoomCount = Math.max(1, selectedRoomIds.length);
+  const effectiveSearch = useMemo(() => ({ ...search, rooms: effectiveRoomCount }), [search, effectiveRoomCount]);
 
+  // Tải danh sách từng phòng vật lý + trạng thái (trống / giữ chỗ / đã đặt / bảo trì) cho [checkIn, checkOut)
   useEffect(() => {
     if (!room?.roomTypeId || !searchOk) {
+      setRoomList([]);
+      return undefined;
+    }
+    let alive = true;
+    setRoomsLoading(true);
+    setRoomsError('');
+    customerBookingService
+      .listRoomAvailability({
+        roomTypeId: room.roomTypeId,
+        checkIn: search.checkIn,
+        checkOut: search.checkOut,
+      })
+      .then((res) => {
+        if (!alive) return;
+        const list = res?.rooms || [];
+        setRoomList(list);
+        const selectableIds = new Set(list.filter((r) => r.selectable).map((r) => r.id));
+        setSelectedRoomIds((prev) => {
+          const validPrev = prev.filter((id) => selectableIds.has(id));
+          if (validPrev.length > 0) return validPrev;
+          if (!preselectedRef.current && list.length > 0) {
+            preselectedRef.current = true;
+            const wanted = Math.min(Math.max(1, Number(search.rooms) || 1), BOOKING_POLICY.maxRoomsPerBooking);
+            return list.filter((r) => r.selectable).slice(0, wanted).map((r) => r.id);
+          }
+          return validPrev;
+        });
+      })
+      .catch((err) => {
+        if (alive) {
+          setRoomList([]);
+          setRoomsError(err.message || 'Không thể tải danh sách phòng trống.');
+        }
+      })
+      .finally(() => {
+        if (alive) setRoomsLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [room?.roomTypeId, search.checkIn, search.checkOut, searchOk, roomsRefreshTick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Tải báo giá thật từ POST /api/v1/availability/quote theo số phòng đã chọn
+  useEffect(() => {
+    if (!room?.roomTypeId || !searchOk || selectedRoomIds.length === 0) {
       setQuote(null);
       return undefined;
     }
@@ -171,7 +229,7 @@ export default function Booking() {
     customerBookingService
       .quote({
         roomTypeId: room.roomTypeId,
-        rooms: search.rooms,
+        rooms: selectedRoomIds.length,
         checkIn: search.checkIn,
         checkOut: search.checkOut,
         adults: search.adults,
@@ -192,7 +250,7 @@ export default function Booking() {
     return () => {
       alive = false;
     };
-  }, [room?.roomTypeId, searchKey, searchOk]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [room?.roomTypeId, search.checkIn, search.checkOut, search.adults, search.children, selectedRoomIds.length, searchOk]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Giải phóng hold nếu rời trang khi chưa tạo booking
   const createdRef = useRef(null);
@@ -262,9 +320,21 @@ export default function Booking() {
   const availableBalance = parseMoney(wallet?.availableBalance ?? 0);
   const canPayFullWallet = totalPayable > 0 && availableBalance >= totalPayable;
   const canSplit = totalPayable > 0 && availableBalance > 0;
-  const canContinueRoom = searchOk && room.available && (!activeQuote || activeQuote.available);
+  const selectedRooms = roomList.filter((r) => selectedRoomIds.includes(r.id));
+  const selectedRoomCodes = selectedRooms.map((r) => r.code).join(', ');
+  const guestsCount = totalGuests(search);
+  const guestsFit = selectedRoomIds.length > 0 && guestsCount <= (room.capacity || 2) * selectedRoomIds.length;
+  const canContinueRoom = searchOk && selectedRoomIds.length > 0 && guestsFit && (!activeQuote || activeQuote.available);
   const nights = activeQuote?.nights ?? countNights(search.checkIn, search.checkOut);
   const freeCancelHours = Number(hotel.freeCancelHours || 24);
+
+  const toggleRoom = (id) => {
+    setSelectedRoomIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= BOOKING_POLICY.maxRoomsPerBooking) return prev;
+      return [...prev, id];
+    });
+  };
 
   const setField = (key) => (e) => {
     setGuest((g) => ({ ...g, [key]: e.target.value }));
@@ -296,7 +366,8 @@ export default function Booking() {
     try {
       const res = await customerBookingService.createHold({
         roomTypeId: room.roomTypeId,
-        rooms: search.rooms,
+        rooms: selectedRoomIds.length,
+        roomIds: selectedRoomIds,
         checkIn: search.checkIn,
         checkOut: search.checkOut,
         adults: search.adults,
@@ -529,7 +600,7 @@ export default function Booking() {
                   ))}
               </div>
               <dl className="mt-4 divide-y divide-slate-200 text-sm">
-                <Kv k="Hạng phòng" v={`${room.name} × ${search.rooms}`} />
+                <Kv k="Hạng phòng" v={`${room.name} × ${selectedRoomIds.length || effectiveRoomCount}${selectedRoomCodes ? ` (${selectedRoomCodes})` : ''}`} />
                 <Kv k="Nhận phòng" v={`${formatDate(search.checkIn)} từ ${hotel.checkInTime}`} />
                 <Kv k="Trả phòng" v={`${formatDate(search.checkOut)} trước ${hotel.checkOutTime}`} />
                 <Kv k="Trạng thái" v={isPaid ? 'Đã xác nhận' : 'Chờ thanh toán'} />
@@ -576,15 +647,29 @@ export default function Booking() {
           {/* ---- Bước 1 ---- */}
           {step === 1 && (
             <section aria-labelledby="step1">
-              <h2 id="step1" className="text-2xl font-bold text-brand">Kiểm tra phòng và ngày ở</h2>
-              <p className="mt-1 text-muted">Bạn đang đặt <strong className="text-ink">{room.name}</strong>. Báo giá được tính trực tiếp từ hệ thống theo thời gian thực.</p>
+              <h2 id="step1" className="text-2xl font-bold text-brand">Chọn ngày ở và phòng cụ thể</h2>
+              <p className="mt-1 text-muted">
+                Bạn đang đặt <strong className="text-ink">{room.name}</strong> (tối đa {room.capacity} khách/phòng). Chọn ngày nhận/trả phòng và chọn trực tiếp phòng trống bên dưới.
+              </p>
               <div className="mt-6">
-                <SearchBooking key={searchKey} initial={search} onSearch={onSearch} submitLabel="Cập nhật" className="!shadow-soft" />
+                <SearchBooking key={searchKey} initial={search} onSearch={onSearch} submitLabel="Cập nhật" className="!shadow-soft" hideRooms />
               </div>
+
+              {searchOk && (
+                <RoomPickerGrid
+                  rooms={roomList}
+                  selectedIds={selectedRoomIds}
+                  loading={roomsLoading}
+                  error={roomsError}
+                  maxSelectable={BOOKING_POLICY.maxRoomsPerBooking}
+                  onToggle={toggleRoom}
+                  onRefresh={() => setRoomsRefreshTick((t) => t + 1)}
+                />
+              )}
 
               {quoteLoading && (
                 <p className="mt-5 flex items-center gap-2 text-sm text-muted">
-                  <Loader2 size={16} className="animate-spin text-accent" /> Đang kiểm tra phòng trống và báo giá…
+                  <Loader2 size={16} className="animate-spin text-accent" /> Đang tính báo giá theo phòng đã chọn…
                 </p>
               )}
 
@@ -594,20 +679,20 @@ export default function Booking() {
                 </p>
               )}
 
-              {searchOk && !quoteLoading && !quoteError && (
-                <p role="status" className={`mt-5 flex items-start gap-2 rounded-2xl px-4 py-3 text-sm font-medium ${canContinueRoom ? 'bg-green-50 text-success' : 'bg-red-50 text-danger'}`}>
+              {searchOk && !roomsLoading && !quoteLoading && !quoteError && (
+                <p role="status" className={`mt-5 flex items-start gap-2 rounded-2xl px-4 py-3 text-sm font-medium ${canContinueRoom ? 'bg-green-50 text-success' : 'bg-amber-50 text-amber-800'}`}>
                   {canContinueRoom ? <CheckCircle2 size={18} className="mt-0.5 shrink-0" /> : <AlertCircle size={18} className="mt-0.5 shrink-0" />}
-                  {canContinueRoom
-                    ? `Còn phòng cho ${nights} đêm (${search.rooms} phòng). Tổng dự kiến ${formatCurrency(totalPayable)} đã gồm VAT.`
-                    : !room.fitsGuests
-                      ? `Hạng phòng này chứa tối đa ${room.capacity} khách mỗi phòng. Hãy tăng số phòng hoặc chọn hạng khác.`
-                      : 'Hạng phòng này không còn đủ phòng trong khoảng ngày bạn chọn.'}
+                  {selectedRoomIds.length === 0
+                    ? 'Vui lòng chọn ít nhất 1 phòng còn trống ở danh sách phía trên để tiếp tục.'
+                    : !guestsFit
+                      ? `Số khách hiện tại (${guestsCount} khách) vượt sức chứa của ${selectedRoomIds.length} phòng (${room.capacity * selectedRoomIds.length} khách). Hãy chọn thêm phòng hoặc giảm số khách.`
+                      : `Đã chọn ${selectedRoomIds.length} phòng (${selectedRoomCodes}) cho ${nights} đêm. Tổng dự kiến ${formatCurrency(totalPayable)} đã gồm VAT.`}
                 </p>
               )}
 
               <div className="mt-8 flex flex-wrap justify-between gap-3">
                 <Link to={back} className="c-btn-ghost"><ArrowLeft size={16} /> Chọn hạng phòng khác</Link>
-                <button type="button" className="c-btn-primary c-btn-lg" disabled={!canContinueRoom || quoteLoading} onClick={() => setStep(2)}>
+                <button type="button" className="c-btn-primary c-btn-lg" disabled={!canContinueRoom || quoteLoading || roomsLoading} onClick={() => setStep(2)}>
                   Tiếp tục <ArrowRight size={18} />
                 </button>
               </div>
@@ -654,7 +739,8 @@ export default function Booking() {
               <div className="mt-6 space-y-4">
                 <ReviewBlock title="Phòng và thời gian" onEdit={() => setStep(1)}>
                   <dl className="divide-y divide-slate-100">
-                    <Kv k="Hạng phòng" v={`${room.name} × ${search.rooms}`} />
+                    <Kv k="Hạng phòng" v={`${room.name} × ${selectedRoomIds.length}`} />
+                    <Kv k="Phòng đã chọn" v={selectedRoomCodes || '—'} />
                     <Kv k="Nhận phòng" v={`${formatDate(search.checkIn)} từ ${hotel.checkInTime}`} />
                     <Kv k="Trả phòng" v={`${formatDate(search.checkOut)} trước ${hotel.checkOutTime}`} />
                     <Kv k="Số đêm" v={`${nights} đêm`} />
@@ -673,7 +759,7 @@ export default function Booking() {
                 <div className="rounded-2xl bg-surface p-5 text-sm text-slate-600">
                   <p className="font-bold text-brand">Chính sách giữ phòng & hủy phòng</p>
                   <ul className="mt-2 list-disc space-y-1 pl-5">
-                    <li>Phòng sẽ được giữ tạm thời trong <strong>{Number(search.rooms) > 1 ? hotel.groupHoldTtlMinutes || 30 : hotel.individualHoldTtlMinutes || 15} phút</strong> để bạn hoàn tất thanh toán.</li>
+                    <li>Phòng sẽ được giữ tạm thời trong <strong>{selectedRoomIds.length > 1 ? hotel.groupHoldTtlMinutes || 30 : hotel.individualHoldTtlMinutes || 15} phút</strong> để bạn hoàn tất thanh toán.</li>
                     <li>Hủy miễn phí (hoàn 100% tự động về ví) nếu hủy trước giờ nhận phòng ít nhất <strong>{freeCancelHours} giờ</strong>.</li>
                     <li>Hủy trong vòng {freeCancelHours} giờ trước giờ nhận phòng sẽ không được hoàn tiền tự động.</li>
                   </ul>
@@ -876,7 +962,7 @@ export default function Booking() {
         </div>
 
         <div className="lg:sticky lg:top-24 lg:self-start">
-          <PriceSummary room={room} search={search} quote={activeQuote} />
+          <PriceSummary room={room} search={effectiveSearch} quote={activeQuote} />
         </div>
       </div>
     </div>

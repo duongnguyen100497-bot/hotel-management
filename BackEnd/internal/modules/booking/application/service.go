@@ -81,6 +81,7 @@ type BookingLifecycleHook interface {
 // Repository defines the PostgreSQL persistence contract for the booking module.
 type Repository interface {
 	ListUnavailableRoomIDs(ctx context.Context, roomIDs []uuid.UUID, checkIn, checkOut time.Time, now time.Time) (map[uuid.UUID]struct{}, error)
+	ListRoomAvailabilityByType(ctx context.Context, roomTypeID uuid.UUID, checkIn, checkOut time.Time, now time.Time) ([]domain.RoomAvailabilityItem, error)
 	HasActiveBookingForCustomer(ctx context.Context, customerID uuid.UUID) (bool, error)
 	TryAdvisoryXactLockRoom(ctx context.Context, roomID uuid.UUID) (bool, error)
 	InsertReservationHold(ctx context.Context, h domain.ReservationHold) (domain.ReservationHold, error)
@@ -253,6 +254,40 @@ func (s *Service) CountAvailableRoomsByType(ctx context.Context, roomTypeIDs []u
 		counts[rtID] = avail
 	}
 	return counts, nil
+}
+
+// ListRoomAvailability returns all non-archived physical rooms of a room type with their exact
+// availability status (available, holding, booked, maintenance) for the half-open interval [checkIn, checkOut).
+func (s *Service) ListRoomAvailability(ctx context.Context, roomTypeID uuid.UUID, checkInRaw, checkOutRaw string) (domain.RoomAvailabilityResult, error) {
+	if roomTypeID == uuid.Nil {
+		return domain.RoomAvailabilityResult{}, apperror.Validation("roomTypeId is required", apperror.FieldError{
+			Field:   "roomTypeId",
+			Message: "must be a valid UUID",
+		})
+	}
+	cfg, err := s.settings.GetSettings(ctx)
+	if err != nil {
+		return domain.RoomAvailabilityResult{}, err
+	}
+	loc, locErr := cfg.Location()
+	if locErr != nil {
+		loc = time.UTC
+	}
+	now := s.clk.Now()
+	stay, err := domain.ParseStayRange(checkInRaw, checkOutRaw, now, loc)
+	if err != nil {
+		return domain.RoomAvailabilityResult{}, err
+	}
+	rooms, err := s.repo.ListRoomAvailabilityByType(ctx, roomTypeID, stay.CheckIn, stay.CheckOut, now)
+	if err != nil {
+		return domain.RoomAvailabilityResult{}, err
+	}
+	return domain.RoomAvailabilityResult{
+		RoomTypeID: roomTypeID,
+		CheckIn:    stay.CheckInDate(),
+		CheckOut:   stay.CheckOutDate(),
+		Rooms:      rooms,
+	}, nil
 }
 
 // QuoteAvailability validates the requested stay, checks live availability (excluding maintenance rooms,

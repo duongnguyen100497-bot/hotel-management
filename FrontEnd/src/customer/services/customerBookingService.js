@@ -54,11 +54,20 @@ const customerBookingService = {
     });
   },
 
-  async createHold({ roomTypeId, rooms = 1, checkIn, checkOut, adults = 2, children = 0 }) {
+  async listRoomAvailability({ roomTypeId, checkIn, checkOut }) {
+    return bookingService.listRoomAvailability({ roomTypeId, checkIn, checkOut });
+  },
+
+  async createHold({ roomTypeId, rooms = 1, roomIds = [], checkIn, checkOut, adults = 2, children = 0 }) {
+    const item = { roomTypeId, roomCount: Number(rooms || 1) };
+    if (Array.isArray(roomIds) && roomIds.length > 0) {
+      item.roomIds = roomIds;
+      item.roomCount = roomIds.length;
+    }
     return bookingService.createHold({
       checkIn,
       checkOut,
-      items: [{ roomTypeId, roomCount: Number(rooms || 1) }],
+      items: [item],
       adults: Number(adults || 1),
       children: Number(children || 0),
     });

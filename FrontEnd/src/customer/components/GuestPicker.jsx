@@ -37,8 +37,8 @@ function CounterRow({ label, hint, value, min, max, onChange }) {
   );
 }
 
-// Chọn số người lớn / trẻ em / số phòng. Ràng buộc: số phòng không vượt quá số người lớn.
-export default function GuestPicker({ value, onChange, error, id = 'guest-picker' }) {
+// Chọn số người lớn / trẻ em (và tùy chọn số phòng nếu hideRooms=false).
+export default function GuestPicker({ value, onChange, error, id = 'guest-picker', hideRooms = false }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   useClickOutside(ref, () => setOpen(false), open);
@@ -50,8 +50,10 @@ export default function GuestPicker({ value, onChange, error, id = 'guest-picker
     return () => document.removeEventListener('keydown', onKey);
   }, [open]);
 
-  const setAdults = (adults) => onChange({ adults, rooms: Math.min(value.rooms, adults) });
-  const summary = `${value.adults} người lớn${value.children ? `, ${value.children} trẻ em` : ''}, ${value.rooms} phòng`;
+  const setAdults = (adults) =>
+    onChange(hideRooms ? { adults } : { adults, rooms: Math.min(value.rooms, adults) });
+  const guestText = `${value.adults} người lớn${value.children ? `, ${value.children} trẻ em` : ''}`;
+  const summary = hideRooms ? guestText : `${guestText}, ${value.rooms} phòng`;
 
   return (
     <div ref={ref} className="relative">
@@ -67,7 +69,7 @@ export default function GuestPicker({ value, onChange, error, id = 'guest-picker
       >
         <span className="flex items-center justify-between gap-2 text-xs font-medium text-muted">
           <span className="flex items-center gap-1.5">
-            <Users size={14} className="text-accent" /> Khách và phòng
+            <Users size={14} className="text-accent" /> {hideRooms ? 'Số khách' : 'Khách và phòng'}
           </span>
           <ChevronDown size={14} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
         </span>
@@ -77,19 +79,21 @@ export default function GuestPicker({ value, onChange, error, id = 'guest-picker
       {open && (
         <div
           role="dialog"
-          aria-label="Chọn số khách và số phòng"
+          aria-label={hideRooms ? 'Chọn số khách' : 'Chọn số khách và số phòng'}
           className="absolute left-0 right-0 top-full z-30 mt-2 min-w-[18rem] c-fade-in divide-y divide-slate-100 rounded-2xl border border-slate-100 bg-white px-5 py-2 shadow-lift sm:left-auto sm:w-80 lg:left-0"
         >
           <CounterRow label="Người lớn" hint="Từ 13 tuổi" value={value.adults} min={1} max={SEARCH_LIMITS.maxAdults} onChange={setAdults} />
           <CounterRow label="Trẻ em" hint="Dưới 13 tuổi" value={value.children} min={0} max={SEARCH_LIMITS.maxChildren} onChange={(children) => onChange({ children })} />
-          <CounterRow
-            label="Số phòng"
-            hint="Tối đa bằng số người lớn"
-            value={value.rooms}
-            min={1}
-            max={Math.min(value.adults, SEARCH_LIMITS.maxRooms)}
-            onChange={(rooms) => onChange({ rooms })}
-          />
+          {!hideRooms && (
+            <CounterRow
+              label="Số phòng"
+              hint="Tối đa bằng số người lớn"
+              value={value.rooms}
+              min={1}
+              max={Math.min(value.adults, SEARCH_LIMITS.maxRooms)}
+              onChange={(rooms) => onChange({ rooms })}
+            />
+          )}
           <div className="py-3">
             <button type="button" className="c-btn-primary w-full" onClick={() => setOpen(false)}>
               Xong

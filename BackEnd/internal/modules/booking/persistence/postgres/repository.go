@@ -107,6 +107,88 @@ func (r *Repository) ListUnavailableRoomIDs(ctx context.Context, roomIDs []uuid.
 	return result, nil
 }
 
+// ListRoomAvailabilityByType returns all active (non-archived) rooms of roomTypeID along with their
+// live availability status (available, holding, booked, maintenance) for [checkIn, checkOut).
+func (r *Repository) ListRoomAvailabilityByType(ctx context.Context, roomTypeID uuid.UUID, checkIn, checkOut time.Time, now time.Time) ([]domain.RoomAvailabilityItem, error) {
+	const query = `
+SELECT
+	r.id,
+	r.code,
+	r.floor,
+	r.operational_status,
+	EXISTS (
+		SELECT 1
+		FROM bookings b
+		WHERE b.room_id = r.id
+		  AND b.status IN ('confirmed', 'checked_in')
+		  AND b.stay && daterange($2::date, $3::date, '[)')
+	) AS is_booked,
+	(
+		EXISTS (
+			SELECT 1
+			FROM bookings b
+			WHERE b.room_id = r.id
+			  AND b.status = 'pending'
+			  AND (b.expires_at IS NULL OR b.expires_at > $4)
+			  AND b.stay && daterange($2::date, $3::date, '[)')
+		)
+		OR EXISTS (
+			SELECT 1
+			FROM reservation_holds h
+			WHERE h.room_id = r.id
+			  AND h.status = 'active'
+			  AND h.expires_at > $4
+			  AND h.stay && daterange($2::date, $3::date, '[)')
+		)
+	) AS is_holding
+FROM rooms r
+WHERE r.room_type_id = $1
+  AND r.archived_at IS NULL
+ORDER BY r.code ASC
+`
+	rows, err := db.Querier(ctx, r.pool).Query(ctx, query, roomTypeID, toPgDate(checkIn), toPgDate(checkOut), now)
+	if err != nil {
+		return nil, db.MapPgError(err)
+	}
+	defer rows.Close()
+
+	items := make([]domain.RoomAvailabilityItem, 0)
+	for rows.Next() {
+		var (
+			id                uuid.UUID
+			code              string
+			floor             int32
+			operationalStatus string
+			isBooked          bool
+			isHolding         bool
+		)
+		if err := rows.Scan(&id, &code, &floor, &operationalStatus, &isBooked, &isHolding); err != nil {
+			return nil, db.MapPgError(err)
+		}
+		availStatus := domain.RoomAvailabilityAvailable
+		switch {
+		case operationalStatus == "maintenance":
+			availStatus = domain.RoomAvailabilityMaintenance
+		case isBooked:
+			availStatus = domain.RoomAvailabilityBooked
+		case isHolding:
+			availStatus = domain.RoomAvailabilityHolding
+		}
+		items = append(items, domain.RoomAvailabilityItem{
+			ID:                 id,
+			Code:               code,
+			Floor:              int(floor),
+			OperationalStatus:  operationalStatus,
+			AvailabilityStatus: availStatus,
+			Selectable:         availStatus == domain.RoomAvailabilityAvailable,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, db.MapPgError(err)
+	}
+	return items, nil
+}
+
 // HasActiveBookingForCustomer reports whether the customer has any pending, confirmed, or checked-in booking.
 func (r *Repository) HasActiveBookingForCustomer(ctx context.Context, customerID uuid.UUID) (bool, error) {
 	hasActive, err := r.queries(ctx).HasActiveBookingForCustomer(ctx, customerID)

@@ -112,14 +112,27 @@ const bookingService = {
     };
   },
 
+  async listRoomAvailability({ roomTypeId, checkIn, checkOut }) {
+    const { data } = await api.get('/availability/rooms', {
+      params: { roomTypeId, checkIn, checkOut },
+    });
+    return data?.data || data;
+  },
+
   async createHold({ customerId, checkIn, checkOut, items, adults = 1, children = 0 }) {
     const payload = {
       checkIn,
       checkOut,
-      items: (items || []).map((it) => ({
-        roomTypeId: it.roomTypeId,
-        roomCount: Number(it.roomCount || 1),
-      })),
+      items: (items || []).map((it) => {
+        const row = {
+          roomTypeId: it.roomTypeId,
+          roomCount: Number(it.roomCount || 1),
+        };
+        if (Array.isArray(it.roomIds) && it.roomIds.length > 0) {
+          row.roomIds = it.roomIds;
+        }
+        return row;
+      }),
       adults: Number(adults || 1),
       children: Number(children || 0),
     };

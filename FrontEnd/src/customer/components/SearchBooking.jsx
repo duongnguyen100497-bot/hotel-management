@@ -32,7 +32,7 @@ function DateField({ id, label, hint, value, min, onChange, error }) {
 }
 
 // Thanh tìm phòng: dùng ở trang chủ (mặc định chuyển sang /rooms) hoặc trang danh sách (truyền onSearch).
-export default function SearchBooking({ initial, onSearch, submitLabel = 'Tìm phòng', className = '' }) {
+export default function SearchBooking({ initial, onSearch, submitLabel = 'Tìm phòng', className = '', hideRooms = false }) {
   const navigate = useNavigate();
   const [values, setValues] = useState(() => initial || defaultSearch());
   const [errors, setErrors] = useState({});
@@ -54,7 +54,8 @@ export default function SearchBooking({ initial, onSearch, submitLabel = 'Tìm p
 
   const submit = (e) => {
     e.preventDefault();
-    const found = validateSearch(values);
+    const toValidate = hideRooms ? { ...values, rooms: 1 } : values;
+    const found = validateSearch(toValidate);
     setErrors(found);
     if (Object.keys(found).length > 0) return;
     if (onSearch) onSearch(values);
@@ -77,7 +78,7 @@ export default function SearchBooking({ initial, onSearch, submitLabel = 'Tìm p
           onChange={(checkOut) => patch({ checkOut })}
           error={errors.checkOut}
         />
-        <GuestPicker value={values} onChange={patch} error={errors.guests} />
+        <GuestPicker value={values} onChange={patch} error={errors.guests} hideRooms={hideRooms} />
         <button type="submit" className="c-btn-primary c-btn-lg m-1 w-auto md:col-span-2 lg:col-span-1 lg:h-full lg:!rounded-2xl lg:!px-8">
           <Search size={18} /> {submitLabel}
         </button>
