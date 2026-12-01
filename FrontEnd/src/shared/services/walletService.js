@@ -1,4 +1,4 @@
-import api, { USE_MOCK, createIdempotencyKey, withIdempotencyKey } from './api.js';
+import api, { createIdempotencyKey, withIdempotencyKey } from './api.js';
 import { parseMoney } from '../utils/formatters.js';
 
 export const LEDGER_ENTRY_META = {
@@ -65,16 +65,12 @@ export function buildDemoSepayCommand(intent) {
 
 const walletService = {
   async getWallet(customerId) {
-    if (USE_MOCK) {
-      return { id: 'mock-wallet', customerId: customerId || 'mock', availableBalance: 5000000, heldBalance: 0, currency: 'VND' };
-    }
     const params = customerId ? { customerId } : undefined;
     const { data } = await api.get('/wallet', { params });
     return mapWallet(data?.data || data);
   },
 
   async listLedger({ customerId, entryType, from, to, cursor, limit = 50 } = {}) {
-    if (USE_MOCK) return { data: [], page: { limit, nextCursor: null } };
     const params = { limit };
     if (customerId) params.customerId = customerId;
     if (entryType) params.entryType = entryType;
@@ -117,7 +113,6 @@ const walletService = {
   },
 
   async getActivePaymentIntent({ bookingId, bookingGroupId } = {}) {
-    if (USE_MOCK) return null;
     const params = {};
     if (bookingId) params.bookingId = bookingId;
     if (bookingGroupId) params.bookingGroupId = bookingGroupId;

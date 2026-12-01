@@ -1,30 +1,5 @@
-import api, { USE_MOCK, createIdempotencyKey, withIdempotencyKey } from './api.js';
-import { createMockService } from './createMockService.js';
-import { seedBookings } from './mockData.js';
-import { ACTIVE_BOOKING_STATUSES } from '../utils/constants.js';
+import api, { createIdempotencyKey, withIdempotencyKey } from './api.js';
 import { parseMoney } from '../utils/formatters.js';
-
-const mockBase = createMockService({
-  prefix: 'BK',
-  pad: 4,
-  initial: seedBookings,
-  sortBy: (a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''),
-  validate(b, store, selfId) {
-    if (b.checkOut <= b.checkIn) throw new Error('Ngày trả phòng phải sau ngày nhận phòng');
-    if (!ACTIVE_BOOKING_STATUSES.includes(b.status)) return;
-    const conflict = store.find(
-      (o) =>
-        o.id !== selfId &&
-        o.roomCode === b.roomCode &&
-        ACTIVE_BOOKING_STATUSES.includes(o.status) &&
-        o.checkIn < b.checkOut &&
-        b.checkIn < o.checkOut,
-    );
-    if (conflict) {
-      throw new Error(`Phòng ${b.roomCode} đã có đặt phòng ${conflict.id} trong khoảng thời gian này`);
-    }
-  },
-});
 
 export function mapBackendBooking(b) {
   if (!b) return null;
@@ -161,7 +136,6 @@ const bookingService = {
   },
 
   async getAll({ status, customerId, bookingGroupId, limit = 100, cursor } = {}) {
-    if (USE_MOCK) return mockBase.getAll();
     const params = { limit };
     if (status) params.status = status;
     if (customerId) params.customerId = customerId;
@@ -173,26 +147,15 @@ const bookingService = {
   },
 
   async getById(id) {
-    if (USE_MOCK) return mockBase.getById(id);
     const { data } = await api.get(`/bookings/${encodeURIComponent(id)}`);
     return mapBackendBooking(data?.data || data);
   },
 
   async getByCustomer(customerId) {
-    if (USE_MOCK) {
-      const all = await mockBase.getAll();
-      return all.filter((b) => b.customerId === customerId);
-    }
     return this.getAll({ customerId, limit: 100 });
   },
 
-  async getByRoom(roomCodeOrId) {
-    const all = await this.getAll({ limit: 100 });
-    return all.filter((b) => b.roomId === roomCodeOrId || b.roomCode === roomCodeOrId);
-  },
-
   async create(input, idempotencyKey = createIdempotencyKey()) {
-    if (USE_MOCK) return mockBase.create(input);
     const payload = {
       adults: Number(input.adults ?? input.guests ?? 1),
       children: Number(input.children ?? 0),
@@ -243,7 +206,6 @@ const bookingService = {
   },
 
   async listMine({ status, limit = 100, cursor } = {}) {
-    if (USE_MOCK) return mockBase.getAll();
     const params = { limit };
     if (status) params.status = status;
     if (cursor) params.cursor = cursor;
@@ -252,7 +214,6 @@ const bookingService = {
   },
 
   async listMyGroups({ limit = 50, cursor } = {}) {
-    if (USE_MOCK) return [];
     const params = { limit };
     if (cursor) params.cursor = cursor;
     const { data } = await api.get('/me/booking-groups', { params });
@@ -260,14 +221,12 @@ const bookingService = {
   },
 
   async confirm(id, reason = '') {
-    if (USE_MOCK) return mockBase.update(id, { status: 'Confirmed' });
     const payload = reason ? { reason: String(reason).trim() } : {};
     const { data } = await api.post(`/bookings/${encodeURIComponent(id)}/confirm`, payload);
     return mapBackendBooking(data?.data || data);
   },
 
   async cancel(id, reason = '') {
-    if (USE_MOCK) return mockBase.update(id, { status: 'Cancelled' });
     const payload = reason ? { reason: String(reason).trim() } : {};
     const { data } = await api.post(`/bookings/${encodeURIComponent(id)}/cancel`, payload);
     return mapBackendBooking(data?.data || data);
@@ -279,21 +238,6 @@ const bookingService = {
     const { data } = await api.post('/bookings/batch/cancel', payload);
     return (data?.data || []).map(mapBackendBooking);
   },
-
-  // Giữ tương thích cho các màn hình chưa chuyển ở Phase I-5
-  update(id, patch) {
-    if (USE_MOCK) return mockBase.update(id, patch);
-    if (patch?.status === 'Cancelled' || patch?.status === 'cancelled') return this.cancel(id, patch.reason);
-    if (patch?.status === 'Confirmed' || patch?.status === 'confirmed') return this.confirm(id, patch.reason);
-    return Promise.reject(new Error('Không hỗ trợ chỉnh sửa trực tiếp đặt phòng; hãy dùng xác nhận hoặc hủy.'));
-  },
-
-  remove(id) {
-    if (USE_MOCK) return mockBase.remove(id);
-    return this.cancel(id);
-  },
-
-  internal: mockBase.internal,
 };
 
 export default bookingService;

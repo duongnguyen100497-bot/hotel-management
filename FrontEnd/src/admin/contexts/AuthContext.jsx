@@ -1,11 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import authService from '../services/authService.js';
-import { AUTH_EXPIRED_EVENT, USE_MOCK } from '../../shared/services/api.js';
+import { AUTH_EXPIRED_EVENT } from '../../shared/services/api.js';
 import { DEFAULT_PERMISSIONS } from '../utils/permissions.js';
 
 const AuthContext = createContext(null);
 
-const SESSION_KEY = 'hms_session';
 const PERMISSION_KEY = 'hms_permissions';
 
 const readJson = (storage, key) => {
@@ -17,32 +16,15 @@ const readJson = (storage, key) => {
   }
 };
 
-const readMockSession = () => {
-  if (!USE_MOCK) return null;
-  const inLocal = readJson(localStorage, SESSION_KEY);
-  if (inLocal) return { ...inLocal, remember: true };
-  const inSession = readJson(sessionStorage, SESSION_KEY);
-  return inSession ? { ...inSession, remember: false } : null;
-};
-
-const saveMockSession = (session) => {
-  localStorage.removeItem(SESSION_KEY);
-  sessionStorage.removeItem(SESSION_KEY);
-  if (!USE_MOCK || !session) return;
-  const { remember, ...data } = session;
-  (remember ? localStorage : sessionStorage).setItem(SESSION_KEY, JSON.stringify(data));
-};
-
 export function AuthProvider({ children }) {
-  const [session, setSession] = useState(readMockSession);
-  const [initializing, setInitializing] = useState(!USE_MOCK);
+  const [session, setSession] = useState(null);
+  const [initializing, setInitializing] = useState(true);
   const [permissions, setPermissions] = useState(() => ({
     ...DEFAULT_PERMISSIONS,
     ...(readJson(localStorage, PERMISSION_KEY) || {}),
   }));
 
   useEffect(() => {
-    if (USE_MOCK) return undefined;
     let cancelled = false;
 
     authService
@@ -69,7 +51,6 @@ export function AuthProvider({ children }) {
   const login = useCallback(async (email, password, remember = true) => {
     const { user, token } = await authService.login(email, password);
     const next = { user, token, remember };
-    saveMockSession(next);
     setSession(next);
     return user;
   }, []);
@@ -77,14 +58,12 @@ export function AuthProvider({ children }) {
   const activateAccount = useCallback(async (token, password) => {
     const res = await authService.activateAccount(token, password);
     const next = { ...res, remember: true };
-    saveMockSession(next);
     setSession(next);
     return res.user;
   }, []);
 
   const logout = useCallback(async (all = false) => {
     await authService.logout(all);
-    saveMockSession(null);
     setSession(null);
   }, []);
 
@@ -92,9 +71,7 @@ export function AuthProvider({ children }) {
   const updateUser = useCallback((patch) => {
     setSession((prev) => {
       if (!prev) return prev;
-      const next = { ...prev, user: { ...prev.user, ...patch } };
-      saveMockSession(next);
-      return next;
+      return { ...prev, user: { ...prev.user, ...patch } };
     });
   }, []);
 

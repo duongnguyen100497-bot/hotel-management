@@ -1,5 +1,5 @@
-import api, { USE_MOCK } from '../../shared/services/api.js';
-import bookingService, { mapBackendBooking } from '../../shared/services/bookingService.js';
+import api from '../../shared/services/api.js';
+import { mapBackendBooking } from '../../shared/services/bookingService.js';
 import roomService from '../../shared/services/roomService.js';
 import { mapBackendInvoice } from '../../shared/services/invoiceService.js';
 import { parseMoney } from '../../shared/utils/formatters.js';
@@ -57,9 +57,6 @@ const checkInOutService = {
   },
 
   async checkIn(bookingId, note = '') {
-    if (USE_MOCK) {
-      return bookingService.update(bookingId, { status: 'Checked-in', checkInTime: new Date().toISOString() });
-    }
     const payload = note ? { note: String(note).trim() } : {};
     const { data } = await api.post(`/bookings/${encodeURIComponent(bookingId)}/check-in`, payload);
     const res = data?.data || data;

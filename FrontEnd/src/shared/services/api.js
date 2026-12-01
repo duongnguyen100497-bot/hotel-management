@@ -162,9 +162,4 @@ api.interceptors.response.use(
   },
 );
 
-export const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true';
-
-// Giả lập độ trễ mạng cho các module vẫn còn dùng Mock Data ở các phase sau.
-export const delay = (ms = 400) => new Promise((resolve) => setTimeout(resolve, ms));
-
 export default api;

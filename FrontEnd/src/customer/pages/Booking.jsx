@@ -113,7 +113,10 @@ export default function Booking() {
   const search = useMemo(() => queryToSearch(params), [params]);
   const searchKey = searchToQuery(search);
 
-  const load = useCallback(() => customerRoomService.getRoomType(roomId, search), [roomId, searchKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const load = useCallback(
+    () => customerRoomService.getRoomType(roomId, search, { includeOthers: false }),
+    [roomId, searchKey], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const { data, loading, error, reload } = useFetch(load);
   const room = data?.room;
   useDocumentTitle(room ? `Đặt ${room.name}` : 'Đặt phòng');

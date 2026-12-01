@@ -1,13 +1,4 @@
-import api, { USE_MOCK } from '../../shared/services/api.js';
-import { createMockService } from '../../shared/services/createMockService.js';
-import { seedActivities } from '../../shared/services/mockData.js';
-
-const mockBase = createMockService({
-  prefix: 'AC',
-  pad: 3,
-  initial: seedActivities,
-  sortBy: (a, b) => b.time.localeCompare(a.time),
-});
+import api from '../../shared/services/api.js';
 
 const ACTION_LABELS = {
   'booking.created': { type: 'booking', label: 'Tạo đặt phòng mới' },
@@ -50,10 +41,6 @@ function mapAuditEvent(ev) {
 
 const activityService = {
   async listAuditEvents({ action, resourceType, from, to, cursor, limit = 20 } = {}) {
-    if (USE_MOCK) {
-      const all = await mockBase.getAll();
-      return { data: all.slice(0, limit), page: { limit, nextCursor: null } };
-    }
     const params = { limit };
     if (action) params.action = action;
     if (resourceType) params.resourceType = resourceType;
@@ -69,21 +56,12 @@ const activityService = {
   },
 
   async getRecent(limit = 8) {
-    if (USE_MOCK) {
-      const all = await mockBase.getAll();
-      return all.slice(0, limit);
-    }
     try {
       const res = await this.listAuditEvents({ limit });
       return res.data;
     } catch {
       return [];
     }
-  },
-
-  log(type, message) {
-    if (!USE_MOCK) return null;
-    return mockBase.insertSync({ type, message, time: new Date().toISOString() });
   },
 };
 

@@ -40,7 +40,7 @@ export default function Rooms() {
     setLoading(true);
     setError(null);
     try {
-      const [roomList, typeList] = await Promise.all([roomService.getAll(), roomService.listRoomTypes()]);
+      const { rooms: roomList, roomTypes: typeList } = await roomService.getAllWithTypes();
       setRooms(roomList);
       setRoomTypes(typeList);
     } catch (e) {

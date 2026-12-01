@@ -22,8 +22,7 @@ const dashboardService = {
     const day7Start = addDays(today, -6);
 
     const [
-      roomsRes,
-      roomTypesRes,
+      roomsDataRes,
       bookingsRes,
       customersRes,
       rev14Res,
@@ -32,8 +31,7 @@ const dashboardService = {
       occ7Res,
       activitiesRes,
     ] = await Promise.allSettled([
-      roomService.getAll(),
-      roomService.listRoomTypes(),
+      roomService.getAllWithTypes(),
       bookingService.getAll({ limit: 100 }),
       customerService.getAll(),
       api.get('/reports/revenue', { params: { from: day14Start, to: today, groupBy: 'day' } }),
@@ -43,8 +41,7 @@ const dashboardService = {
       activityService.getRecent(8),
     ]);
 
-    const rooms = settled(roomsRes, []);
-    const roomTypes = settled(roomTypesRes, []);
+    const { rooms, roomTypes } = settled(roomsDataRes, { rooms: [], roomTypes: [] });
     const rawBookings = settled(bookingsRes, []);
     const customers = settled(customersRes, []);
     const activities = settled(activitiesRes, []);

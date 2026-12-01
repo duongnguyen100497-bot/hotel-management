@@ -22,8 +22,7 @@ export default function Bookings() {
   const loadBookings = useCallback(() => bookingService.getAll({ limit: 100 }), []);
   const { data: rawBookings, loading, error, reload, refresh } = useFetch(loadBookings);
   const customersQuery = useFetch(useCallback(() => customerService.getAll(), []));
-  const roomsQuery = useFetch(useCallback(() => roomService.getAll(), []));
-  const roomTypesQuery = useFetch(useCallback(() => roomService.listRoomTypes(), []));
+  const roomsDataQuery = useFetch(useCallback(() => roomService.getAllWithTypes(), []));
 
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
@@ -39,8 +38,10 @@ export default function Bookings() {
   const [batchCancelOpen, setBatchCancelOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
-  const roomMap = useMemo(() => new Map((roomsQuery.data || []).map((r) => [r.id, r])), [roomsQuery.data]);
-  const roomTypeMap = useMemo(() => new Map((roomTypesQuery.data || []).map((rt) => [rt.id, rt])), [roomTypesQuery.data]);
+  const roomsList = roomsDataQuery.data?.rooms;
+  const roomTypesList = roomsDataQuery.data?.roomTypes;
+  const roomMap = useMemo(() => new Map((roomsList || []).map((r) => [r.id, r])), [roomsList]);
+  const roomTypeMap = useMemo(() => new Map((roomTypesList || []).map((rt) => [rt.id, rt])), [roomTypesList]);
   const customerMap = useMemo(() => new Map((customersQuery.data || []).map((c) => [c.id, c])), [customersQuery.data]);
 
   const items = useMemo(() => {
@@ -236,7 +237,7 @@ export default function Bookings() {
     },
   ];
 
-  const lookupsReady = Boolean(customersQuery.data && roomsQuery.data && roomTypesQuery.data);
+  const lookupsReady = Boolean(customersQuery.data && roomsList && roomTypesList);
 
   return (
     <div>
@@ -292,8 +293,8 @@ export default function Bookings() {
         <BookingForm
           open={formOpen}
           customers={customersQuery.data}
-          roomTypes={roomTypesQuery.data}
-          rooms={roomsQuery.data}
+          roomTypes={roomTypesList}
+          rooms={roomsList}
           onClose={() => setFormOpen(false)}
           onSubmit={handleCreate}
         />

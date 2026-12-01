@@ -21,10 +21,9 @@ import { diffDays, todayStr } from '../../../shared/utils/dateUtils.js';
 import { formatCurrency, formatDate } from '../../../shared/utils/formatters.js';
 
 const loadAll = async () => {
-  const [bookings, rooms, roomTypes, customers, services] = await Promise.all([
+  const [bookings, { rooms, roomTypes }, customers, services] = await Promise.all([
     bookingService.getAll({ limit: 100 }),
-    roomService.getAll(),
-    roomService.listRoomTypes().catch(() => []),
+    roomService.getAllWithTypes(),
     customerService.getAll(),
     serviceCatalogService.getAll(),
   ]);

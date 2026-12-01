@@ -1,15 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import api, { USE_MOCK } from '../services/api.js';
-import { defaultHotelInfo } from '../services/mockData.js';
+import api from '../services/api.js';
 
 const SettingsContext = createContext(null);
-const KEY = 'hms_hotel';
 
 const DEFAULT_BACKEND_HOTEL = {
-  name: defaultHotelInfo.name,
-  address: defaultHotelInfo.address,
-  phone: defaultHotelInfo.phone,
-  email: defaultHotelInfo.email,
+  name: 'Grand Navy Hotel',
+  address: '123 Đường Trần Phú, Quận 1, TP. Hồ Chí Minh',
+  phone: '028 3822 1234',
+  email: 'contact@grandnavy.vn',
   timezone: 'Asia/Ho_Chi_Minh',
   currency: 'VND',
   checkInTime: '14:00',
@@ -21,15 +19,6 @@ const DEFAULT_BACKEND_HOTEL = {
   logoUrl: '',
   logo: null,
   version: 1,
-};
-
-const readMockHotel = () => {
-  try {
-    const raw = localStorage.getItem(KEY);
-    return raw ? { ...DEFAULT_BACKEND_HOTEL, ...JSON.parse(raw) } : DEFAULT_BACKEND_HOTEL;
-  } catch {
-    return DEFAULT_BACKEND_HOTEL;
-  }
 };
 
 function normalizeHotel(raw) {
@@ -45,11 +34,10 @@ function normalizeHotel(raw) {
 
 // Thông tin khách sạn dùng chung (Sidebar, Login, Customer Header/Footer, hóa đơn...).
 export function SettingsProvider({ children }) {
-  const [hotel, setHotel] = useState(() => (USE_MOCK ? readMockHotel() : DEFAULT_BACKEND_HOTEL));
-  const [loading, setLoading] = useState(!USE_MOCK);
+  const [hotel, setHotel] = useState(DEFAULT_BACKEND_HOTEL);
+  const [loading, setLoading] = useState(true);
 
   const reloadHotel = useCallback(async () => {
-    if (USE_MOCK) return hotel;
     setLoading(true);
     try {
       const { data } = await api.get('/hotel/settings');
@@ -57,32 +45,17 @@ export function SettingsProvider({ children }) {
       setHotel(normalized);
       return normalized;
     } catch {
-      return hotel;
+      return DEFAULT_BACKEND_HOTEL;
     } finally {
       setLoading(false);
     }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
-    if (!USE_MOCK) {
-      reloadHotel();
-    }
+    reloadHotel();
   }, [reloadHotel]);
 
   const updateHotel = useCallback(async (patch) => {
-    if (USE_MOCK) {
-      let updated;
-      setHotel((prev) => {
-        updated = { ...prev, ...patch };
-        try {
-          localStorage.setItem(KEY, JSON.stringify(updated));
-        } catch {
-          /* ignore */
-        }
-        return updated;
-      });
-      return updated;
-    }
 
     const body = {
       name: patch.name.trim(),

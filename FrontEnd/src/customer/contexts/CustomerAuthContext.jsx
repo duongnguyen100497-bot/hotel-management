@@ -1,16 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import customerAuthService from '../services/customerAuthService.js';
-import { AUTH_EXPIRED_EVENT, USE_MOCK } from '../../shared/services/api.js';
+import { AUTH_EXPIRED_EVENT } from '../../shared/services/api.js';
 
 // Phiên đăng nhập của KHÁCH HÀNG.
 const CustomerAuthContext = createContext(null);
 
 export function CustomerAuthProvider({ children }) {
-  const [session, setSession] = useState(() => customerAuthService.restoreSession());
-  const [initializing, setInitializing] = useState(!USE_MOCK);
+  const [session, setSession] = useState(null);
+  const [initializing, setInitializing] = useState(true);
 
   useEffect(() => {
-    if (USE_MOCK) return undefined;
     let cancelled = false;
 
     customerAuthService

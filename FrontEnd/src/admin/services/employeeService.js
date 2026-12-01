@@ -1,18 +1,5 @@
-import api, { USE_MOCK } from '../../shared/services/api.js';
-import { createMockService } from '../../shared/services/createMockService.js';
-import { seedEmployees } from '../../shared/services/mockData.js';
+import api from '../../shared/services/api.js';
 import rbacService from './rbacService.js';
-
-const mock = createMockService({
-  prefix: 'NV',
-  pad: 3,
-  initial: seedEmployees,
-  unique: [
-    { field: 'username', message: 'Tên tài khoản đã tồn tại' },
-    { field: 'email', message: 'Email đã được sử dụng' },
-  ],
-  sortBy: (a, b) => a.id.localeCompare(b.id),
-});
 
 function normalizeEmployee(emp) {
   if (!emp) return emp;
@@ -32,7 +19,6 @@ function normalizeEmployee(emp) {
 
 const employeeService = {
   async getAll(params = {}) {
-    if (USE_MOCK) return mock.getAll();
     const { data } = await api.get('/admin/employees', {
       params: { limit: 100, ...params },
     });
@@ -40,13 +26,11 @@ const employeeService = {
   },
 
   async getById(id) {
-    if (USE_MOCK) return mock.getById(id);
     const { data } = await api.get(`/admin/employees/${id}`);
     return normalizeEmployee(data);
   },
 
   async create(payload) {
-    if (USE_MOCK) return mock.create(payload);
     const body = {
       employeeCode: payload.employeeCode.trim().toUpperCase(),
       fullName: payload.fullName.trim(),
@@ -60,7 +44,6 @@ const employeeService = {
   },
 
   async update(id, payload) {
-    if (USE_MOCK) return mock.update(id, payload);
     const body = {
       fullName: payload.fullName.trim(),
       phone: payload.phone.replace(/[\s.-]/g, ''),
@@ -80,13 +63,11 @@ const employeeService = {
   },
 
   async resendActivation(id) {
-    if (USE_MOCK) return { status: 'sent' };
     const { data } = await api.post(`/admin/employees/${id}/resend-activation`);
     return data;
   },
 
   async deactivate(id, reason = '') {
-    if (USE_MOCK) return mock.remove(id);
     const body = reason.trim() ? { reason: reason.trim() } : {};
     const { data } = await api.post(`/admin/employees/${id}/deactivate`, body);
     return normalizeEmployee(data);
