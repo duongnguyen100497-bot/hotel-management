@@ -49,7 +49,7 @@ function AboutSection({ stats }) {
             </p>
           ))}
           <div className="mt-10 grid max-w-xl grid-cols-2 gap-x-6 gap-y-8">
-            <Fact value={`${hotel.stars} sao`} label="Tiêu chuẩn khách sạn" />
+            <Fact value={`${hotel.stars || 5} sao`} label="Tiêu chuẩn khách sạn" />
             <Fact value={stats ? `${stats.totalRooms} phòng` : '…'} label={stats ? `${stats.typeCount} hạng phòng` : 'Nhiều hạng phòng'} />
             <Fact value={stats ? formatCurrency(stats.minPrice) : '…'} label="Giá từ mỗi đêm" />
             <Fact value={hotel.checkInTime} label="Giờ nhận phòng" />
@@ -61,7 +61,16 @@ function AboutSection({ stats }) {
 }
 
 function FeaturedRooms({ data, loading, error, reload }) {
-  const featured = FEATURED_ROOM_TYPES.map((t) => (data?.types ?? []).find((x) => x.type === t)).filter(Boolean);
+  const allTypes = data?.types ?? [];
+  const seen = new Set();
+  const matched = FEATURED_ROOM_TYPES.map((t) =>
+    allTypes.find((x) => !seen.has(x.id) && (x.type === t || (x.name || '').toLowerCase().includes(t.toLowerCase()))),
+  ).filter((x) => {
+    if (!x) return false;
+    seen.add(x.id);
+    return true;
+  });
+  const featured = [...matched, ...allTypes.filter((x) => !seen.has(x.id))].slice(0, 3);
   return (
     <section id="rooms" className="c-section scroll-mt-20 bg-surface" aria-labelledby="rooms-title">
       <div className="c-container">

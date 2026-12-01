@@ -152,7 +152,7 @@ const bookingService = {
   },
 
   async getByCustomer(customerId) {
-    return this.getAll({ customerId, limit: 100 });
+    return bookingService.getAll({ customerId, limit: 100 });
   },
 
   async create(input, idempotencyKey = createIdempotencyKey()) {

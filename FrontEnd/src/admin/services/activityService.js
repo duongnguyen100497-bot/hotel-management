@@ -57,7 +57,7 @@ const activityService = {
 
   async getRecent(limit = 8) {
     try {
-      const res = await this.listAuditEvents({ limit });
+      const res = await activityService.listAuditEvents({ limit });
       return res.data;
     } catch {
       return [];

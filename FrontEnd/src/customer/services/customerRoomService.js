@@ -83,7 +83,7 @@ const customerRoomService = {
 
     const [detailRes, all] = await Promise.all([
       api.get(`/catalog/room-types/${encodeURIComponent(code)}`, { params }),
-      includeOthers ? this.searchRoomTypes(search).catch(() => []) : Promise.resolve([]),
+      includeOthers ? customerRoomService.searchRoomTypes(search).catch(() => []) : Promise.resolve([]),
     ]);
     const room = mapBackendRoomTypeToCustomer(detailRes.data?.data || detailRes.data, search);
     return {
@@ -94,7 +94,7 @@ const customerRoomService = {
 
   async getOverview() {
     const search = defaultSearch();
-    const types = await this.searchRoomTypes(search);
+    const types = await customerRoomService.searchRoomTypes(search);
     const totalRooms = types.reduce((sum, t) => sum + (t.totalRooms || 0), 0);
     const minPrice = types.length ? Math.min(...types.map((t) => t.price)) : 0;
     return {

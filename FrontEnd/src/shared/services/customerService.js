@@ -48,7 +48,7 @@ const customerService = {
   },
 
   async remove(id) {
-    return this.archive(id, 'Archived via admin panel');
+    return customerService.archive(id, 'Archived via admin panel');
   },
 };
 

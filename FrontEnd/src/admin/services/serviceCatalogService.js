@@ -51,7 +51,7 @@ const serviceCatalogService = {
   },
 
   async remove(id, version) {
-    return this.deactivate(id, version);
+    return serviceCatalogService.deactivate(id, version);
   },
 };
 

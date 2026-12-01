@@ -134,7 +134,7 @@ const reportService = {
 
   async getCustomerReport(filter) {
     const [cohortRes, custRes, bookingsRes] = await Promise.allSettled([
-      this.getReturningCustomersReport(filter),
+      reportService.getReturningCustomersReport(filter),
       customerService.getAll(),
       bookingService.getAll({ limit: 100 }),
     ]);

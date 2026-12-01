@@ -55,7 +55,7 @@ const employeeService = {
 
     if (payload.userId && Array.isArray(payload.roleCodes) && payload.rolesChanged) {
       await rbacService.setUserRoles(payload.userId, payload.roleCodes, 'Updated from employee management');
-      updated = await this.getById(id);
+      updated = await employeeService.getById(id);
     }
 
     return updated;
@@ -73,7 +73,7 @@ const employeeService = {
   },
 
   async remove(id) {
-    return this.deactivate(id, 'Deactivated via admin panel');
+    return employeeService.deactivate(id, 'Deactivated via admin panel');
   },
 };
 

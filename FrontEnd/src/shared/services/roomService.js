@@ -77,7 +77,7 @@ const roomService = {
   async getAllWithTypes(params = {}) {
     const [roomsRes, roomTypes] = await Promise.all([
       api.get('/rooms', { params: { limit: 100, ...params } }),
-      this.listRoomTypes().catch(() => []),
+      roomService.listRoomTypes().catch(() => []),
     ]);
     const typeMap = new Map(roomTypes.map((t) => [t.id, t]));
     const rooms = (roomsRes.data?.data || []).map((r) => normalizeRoom(r, typeMap));
@@ -85,7 +85,7 @@ const roomService = {
   },
 
   async getAll(params = {}) {
-    const { rooms } = await this.getAllWithTypes(params);
+    const { rooms } = await roomService.getAllWithTypes(params);
     return rooms;
   },
 
@@ -125,7 +125,7 @@ const roomService = {
   },
 
   async remove(id, version) {
-    return this.archive(id, version);
+    return roomService.archive(id, version);
   },
 
   async markMaintenance(id, reason = 'Bảo trì định kỳ', version) {

@@ -19,7 +19,7 @@ const mediaService = {
 
   // 3 bước chuẩn: 1. Xin presigned URL -> 2. PUT binary thẳng lên MinIO -> 3. Xác nhận complete & gắn vào room/roomType
   async uploadAndLink(file, options = {}) {
-    const ticket = await this.requestUpload(file);
+    const ticket = await mediaService.requestUpload(file);
     const uploadUrl = ticket.uploadUrl || ticket.presignedUrl;
     const mediaId = ticket.mediaId || ticket.id;
 
@@ -36,7 +36,7 @@ const mediaService = {
       throw new Error(`Tải ảnh lên MinIO thất bại (HTTP ${putRes.status})`);
     }
 
-    return this.completeUpload(mediaId, options);
+    return mediaService.completeUpload(mediaId, options);
   },
 
   async setRoomTypeCover(roomTypeId, mediaId) {

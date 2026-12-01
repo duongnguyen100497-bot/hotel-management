@@ -55,7 +55,7 @@ const checkInOutService = {
       for (const svc of newServices) {
         if (svc.serviceId && Number(svc.quantity) > 0) {
           // eslint-disable-next-line no-await-in-loop
-          await this.addStayService(stayId, {
+          await checkInOutService.addStayService(stayId, {
             serviceId: svc.serviceId,
             quantity: Number(svc.quantity),
           });
