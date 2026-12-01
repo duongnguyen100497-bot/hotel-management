@@ -450,13 +450,61 @@ func (r *Repository) InsertBookingGuestSnapshot(ctx context.Context, bookingID u
 	}, nil
 }
 
+// attachStayIDs batch-hydrates StayID on checked_in/checked_out bookings from the stays table.
+func (r *Repository) attachStayIDs(ctx context.Context, bookings []domain.Booking) error {
+	ids := make([]uuid.UUID, 0, len(bookings))
+	for _, b := range bookings {
+		if b.Status == domain.BookingStatusCheckedIn || b.Status == domain.BookingStatusCheckedOut {
+			ids = append(ids, b.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+
+	rows, err := db.Querier(ctx, r.pool).Query(ctx, `
+		SELECT booking_id, id
+		FROM stays
+		WHERE booking_id = ANY($1::uuid[])
+	`, ids)
+	if err != nil {
+		return db.MapPgError(err)
+	}
+	defer rows.Close()
+
+	stayByBooking := make(map[uuid.UUID]uuid.UUID, len(ids))
+	for rows.Next() {
+		var bookingID, stayID uuid.UUID
+		if err := rows.Scan(&bookingID, &stayID); err != nil {
+			return db.MapPgError(err)
+		}
+		stayByBooking[bookingID] = stayID
+	}
+	if err := rows.Err(); err != nil {
+		return db.MapPgError(err)
+	}
+
+	for i := range bookings {
+		if sid, ok := stayByBooking[bookings[i].ID]; ok {
+			sidCopy := sid
+			bookings[i].StayID = &sidCopy
+		}
+	}
+	return nil
+}
+
 // GetBookingByID fetches a booking with its immutable guest snapshot.
 func (r *Repository) GetBookingByID(ctx context.Context, id uuid.UUID) (domain.Booking, error) {
 	row, err := r.queries(ctx).GetBookingByID(ctx, id)
 	if err != nil {
 		return domain.Booking{}, db.MapPgError(err)
 	}
-	return mapBookingWithGuest(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, row.GuestFullName, row.GuestPhone, row.GuestEmail, row.GuestNationalityCode, row.GuestSpecialRequest, row.GuestCreatedAt), nil
+	b := mapBookingWithGuest(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, row.GuestFullName, row.GuestPhone, row.GuestEmail, row.GuestNationalityCode, row.GuestSpecialRequest, row.GuestCreatedAt)
+	slice := []domain.Booking{b}
+	if err := r.attachStayIDs(ctx, slice); err != nil {
+		return domain.Booking{}, err
+	}
+	return slice[0], nil
 }
 
 // GetBookingByIDForUpdate locks and returns a booking row.
@@ -572,6 +620,9 @@ func (r *Repository) ListBookings(ctx context.Context, customerID, groupID *uuid
 	out := make([]domain.Booking, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, mapBookingWithGuest(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, row.GuestFullName, row.GuestPhone, row.GuestEmail, row.GuestNationalityCode, row.GuestSpecialRequest, row.GuestCreatedAt))
+	}
+	if err := r.attachStayIDs(ctx, out); err != nil {
+		return nil, nil, err
 	}
 	return out, nextCursor, nil
 }

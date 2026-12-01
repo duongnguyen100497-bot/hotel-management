@@ -398,6 +398,7 @@ type Booking struct {
 	ID                  uuid.UUID       `json:"id"`
 	ReferenceCode       string          `json:"referenceCode"`
 	BookingGroupID      *uuid.UUID      `json:"bookingGroupId,omitempty"`
+	StayID              *uuid.UUID      `json:"stayId,omitempty"`
 	CustomerID          uuid.UUID       `json:"customerId"`
 	RoomID              uuid.UUID       `json:"roomId"`
 	RoomTypeID          uuid.UUID       `json:"roomTypeId"`

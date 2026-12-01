@@ -35,11 +35,11 @@ export default function CheckOutModal({ booking, customer, services, onClose, on
 
   useEffect(() => {
     if (!booking) return;
-    const cached = booking.stayId || checkInOutService.getCachedStayId(booking.id);
-    setStayId(cached);
+    const sid = booking.stayId || '';
+    setStayId(sid);
     setQty({});
     setNote('');
-    loadStayServices(cached);
+    loadStayServices(sid);
   }, [booking, loadStayServices]);
 
   const newServices = useMemo(
@@ -156,9 +156,7 @@ export default function CheckOutModal({ booking, customer, services, onClose, on
           </ul>
         ) : (
           <p className="mt-1 text-xs text-slate-400">
-            {stayId
-              ? 'Chưa ghi nhận dịch vụ phát sinh nào.'
-              : 'Phiên lưu trú được check-in từ thiết bị khác — nếu cần thêm dịch vụ trước khi check-out, vui lòng check-in tại máy này.'}
+            {stayId ? 'Chưa ghi nhận dịch vụ phát sinh nào.' : 'Không tìm thấy phiên lưu trú cho đặt phòng này.'}
           </p>
         )}
       </div>

@@ -4,65 +4,23 @@ import roomService from '../../shared/services/roomService.js';
 import { mapBackendInvoice } from '../../shared/services/invoiceService.js';
 import { parseMoney } from '../../shared/utils/formatters.js';
 
-const STAY_MAP_KEY = 'hms_booking_stay_map';
-
-function readStayMap() {
-  try {
-    const raw = window.localStorage.getItem(STAY_MAP_KEY);
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeStayMap(map) {
-  try {
-    window.localStorage.setItem(STAY_MAP_KEY, JSON.stringify(map));
-  } catch {
-    /* ignore */
-  }
-}
-
 function mapServiceConsumption(item) {
   return {
     ...item,
+    quantity: parseMoney(item.quantity),
     unitPriceSnapshot: parseMoney(item.unitPriceSnapshot),
     vatRateSnapshot: parseMoney(item.vatRateSnapshot),
-    quantity: parseMoney(item.quantity),
     subtotalAmount: parseMoney(item.subtotalAmount),
     vatAmount: parseMoney(item.vatAmount),
     totalAmount: parseMoney(item.totalAmount),
   };
 }
 
-// Luồng nghiệp vụ StayOps: check-in, dịch vụ phát sinh trong thời gian lưu trú, check-out xuất hóa đơn, đánh dấu phòng sẵn sàng.
 const checkInOutService = {
-  getCachedStayId(bookingId) {
-    if (!bookingId) return '';
-    return readStayMap()[bookingId] || '';
-  },
-
-  setCachedStayId(bookingId, stayId) {
-    if (!bookingId || !stayId) return;
-    const map = readStayMap();
-    map[bookingId] = stayId;
-    writeStayMap(map);
-  },
-
-  clearCachedStayId(bookingId) {
-    if (!bookingId) return;
-    const map = readStayMap();
-    delete map[bookingId];
-    writeStayMap(map);
-  },
-
   async checkIn(bookingId, note = '') {
     const payload = note ? { note: String(note).trim() } : {};
     const { data } = await api.post(`/bookings/${encodeURIComponent(bookingId)}/check-in`, payload);
     const res = data?.data || data;
-    if (res?.stay?.id) {
-      this.setCachedStayId(bookingId, res.stay.id);
-    }
     return {
       stay: res?.stay || null,
       booking: mapBackendBooking(res?.booking),
@@ -93,12 +51,11 @@ const checkInOutService = {
   },
 
   async checkOut(bookingId, { note = '', stayId = '', newServices = [] } = {}) {
-    const effectiveStayId = stayId || this.getCachedStayId(bookingId);
-    if (effectiveStayId && Array.isArray(newServices) && newServices.length > 0) {
+    if (stayId && Array.isArray(newServices) && newServices.length > 0) {
       for (const svc of newServices) {
         if (svc.serviceId && Number(svc.quantity) > 0) {
           // eslint-disable-next-line no-await-in-loop
-          await this.addStayService(effectiveStayId, {
+          await this.addStayService(stayId, {
             serviceId: svc.serviceId,
             quantity: Number(svc.quantity),
           });
@@ -109,7 +66,6 @@ const checkInOutService = {
     const payload = note ? { note: String(note).trim() } : {};
     const { data } = await api.post(`/bookings/${encodeURIComponent(bookingId)}/check-out`, payload);
     const res = data?.data || data;
-    this.clearCachedStayId(bookingId);
     return {
       stay: res?.stay || null,
       booking: mapBackendBooking(res?.booking),

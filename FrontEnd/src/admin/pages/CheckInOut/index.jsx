@@ -65,7 +65,6 @@ export default function CheckInOut() {
         roomTypeName: rt?.name || room?.type || b.roomType || '—',
         customerName: b.representativeGuest?.fullName || cust?.fullName || b.customerName || '—',
         phone: b.representativeGuest?.phone || cust?.phone || b.phone || '—',
-        stayId: checkInOutService.getCachedStayId(b.id),
       };
     });
 
