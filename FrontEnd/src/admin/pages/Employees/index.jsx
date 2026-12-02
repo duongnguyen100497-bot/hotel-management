@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Pencil, Plus, Trash2, UserCog } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Mail, Pencil, Plus, UserCog, UserX } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader.jsx';
 import SearchInput from '../../components/common/SearchInput.jsx';
 import DataTable from '../../components/common/DataTable.jsx';
@@ -12,34 +12,55 @@ import useCrud from '../../hooks/useCrud.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
 import { useToast } from '../../../shared/contexts/ToastContext.jsx';
 import employeeService from '../../services/employeeService.js';
-import { EMPLOYEE_STATUS_LIST, POSITIONS } from '../../../shared/utils/constants.js';
+import rbacService from '../../services/rbacService.js';
+import { EMPLOYEE_STATUS, EMPLOYEE_STATUS_LIST } from '../../../shared/utils/constants.js';
 import { matchesSearch } from '../../utils/text.js';
 
 export default function Employees() {
   const toast = useToast();
   const { user } = useAuth();
-  const { items, loading, error, reload, create, update, remove } = useCrud(employeeService);
+  const { items, loading, error, reload, create, update, replaceItem } = useCrud(employeeService);
 
+  const [roles, setRoles] = useState([]);
   const [search, setSearch] = useState('');
   const [position, setPosition] = useState('');
   const [status, setStatus] = useState('');
   const [formState, setFormState] = useState({ open: false, employee: null });
-  const [deleteTarget, setDeleteTarget] = useState(null);
-  const [deleting, setDeleting] = useState(false);
+  const [deactivateTarget, setDeactivateTarget] = useState(null);
+  const [deactivating, setDeactivating] = useState(false);
+  const [resendingId, setResendingId] = useState(null);
+
+  useEffect(() => {
+    rbacService
+      .listRoles()
+      .then((list) => setRoles(list.filter((r) => !r.archivedAt)))
+      .catch(() => {});
+  }, []);
+
+  const roleNameMap = useMemo(
+    () => Object.fromEntries(roles.map((r) => [r.code, r.name])),
+    [roles],
+  );
+
+  const positionOptions = useMemo(
+    () => [...new Set(items.map((e) => e.positionTitle).filter(Boolean))],
+    [items],
+  );
 
   const filtered = useMemo(
     () =>
       items.filter(
         (e) =>
-          matchesSearch(e, ['id', 'fullName', 'phone', 'email', 'username'], search) &&
-          (!position || e.position === position) &&
-          (!status || e.status === status),
+          matchesSearch(e, ['employeeCode', 'fullName', 'phone', 'email', 'positionTitle'], search) &&
+          (!position || e.positionTitle === position) &&
+          (!status || e.effectiveStatus === status),
       ),
     [items, search, position, status],
   );
 
   const hasFilter = Boolean(search || position || status);
-  const working = items.filter((e) => e.status === 'Đang làm việc').length;
+  const activeCount = items.filter((e) => e.effectiveStatus === 'active').length;
+  const pendingCount = items.filter((e) => e.effectiveStatus === 'pending_activation').length;
   const closeForm = () => setFormState({ open: false, employee: null });
 
   const handleSubmit = async (payload) => {
@@ -49,7 +70,7 @@ export default function Employees() {
         toast.success(`Đã cập nhật nhân viên ${payload.fullName}`);
       } else {
         const created = await create(payload);
-        toast.success(`Đã thêm nhân viên ${created.id}`);
+        toast.success(`Đã tạo nhân viên ${created.employeeCode} và gửi email kích hoạt`);
       }
       closeForm();
     } catch (e) {
@@ -57,29 +78,46 @@ export default function Employees() {
     }
   };
 
-  const askDelete = (employee) => {
-    if (employee.username === user?.username) {
-      toast.error('Bạn không thể xóa tài khoản đang đăng nhập');
-      return;
-    }
-    setDeleteTarget(employee);
-  };
-
-  const confirmDelete = async () => {
-    setDeleting(true);
+  const handleResendActivation = async (employee) => {
+    setResendingId(employee.id);
     try {
-      await remove(deleteTarget.id);
-      toast.success(`Đã xóa nhân viên ${deleteTarget.fullName}`);
+      await employeeService.resendActivation(employee.id);
+      toast.success(`Đã gửi lại email kích hoạt tới ${employee.email}`);
     } catch (e) {
       toast.error(e.message);
     } finally {
-      setDeleting(false);
-      setDeleteTarget(null);
+      setResendingId(null);
+    }
+  };
+
+  const askDeactivate = (employee) => {
+    if (employee.userId === user?.id || employee.email === user?.email) {
+      toast.error('Bạn không thể vô hiệu hóa tài khoản đang đăng nhập');
+      return;
+    }
+    setDeactivateTarget(employee);
+  };
+
+  const confirmDeactivate = async () => {
+    setDeactivating(true);
+    try {
+      const updated = await employeeService.deactivate(deactivateTarget.id, 'Vô hiệu hóa từ trang quản trị');
+      replaceItem(updated);
+      toast.success(`Đã vô hiệu hóa nhân viên ${deactivateTarget.fullName}`);
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setDeactivating(false);
+      setDeactivateTarget(null);
     }
   };
 
   const columns = [
-    { key: 'id', header: 'Mã NV', render: (e) => <span className="font-semibold text-navy-800">{e.id}</span> },
+    {
+      key: 'employeeCode',
+      header: 'Mã NV',
+      render: (e) => <span className="font-semibold text-navy-800">{e.employeeCode}</span>,
+    },
     {
       key: 'fullName',
       header: 'Họ và tên',
@@ -94,26 +132,61 @@ export default function Employees() {
       ),
     },
     { key: 'phone', header: 'Số điện thoại', hideBelow: 'sm' },
-    { key: 'position', header: 'Chức vụ', hideBelow: 'md' },
+    { key: 'positionTitle', header: 'Chức danh', hideBelow: 'md' },
     {
-      key: 'username',
-      header: 'Tài khoản',
+      key: 'roles',
+      header: 'Vai trò',
       hideBelow: 'lg',
-      render: (e) => <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">{e.username}</code>,
+      render: (e) => (
+        <div className="flex flex-wrap gap-1">
+          {(e.roles || []).map((code) => (
+            <span key={code} className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">
+              {roleNameMap[code] || code}
+            </span>
+          ))}
+        </div>
+      ),
     },
-    { key: 'status', header: 'Trạng thái', render: (e) => <EmployeeStatusBadge status={e.status} /> },
+    {
+      key: 'effectiveStatus',
+      header: 'Trạng thái',
+      render: (e) => <EmployeeStatusBadge status={e.effectiveStatus} />,
+    },
     {
       key: 'actions',
       header: '',
       className: 'text-right',
       render: (e) => (
         <div className="flex justify-end gap-1">
-          <button type="button" className="btn-icon" title="Chỉnh sửa" onClick={() => setFormState({ open: true, employee: e })}>
+          {e.effectiveStatus === 'pending_activation' && (
+            <button
+              type="button"
+              className="btn-icon text-amber-600 hover:!bg-amber-50"
+              title="Gửi lại email kích hoạt"
+              disabled={resendingId === e.id}
+              onClick={() => handleResendActivation(e)}
+            >
+              <Mail size={16} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn-icon"
+            title="Chỉnh sửa"
+            onClick={() => setFormState({ open: true, employee: e })}
+          >
             <Pencil size={16} />
           </button>
-          <button type="button" className="btn-icon hover:!bg-red-50 hover:!text-red-600" title="Xóa" onClick={() => askDelete(e)}>
-            <Trash2 size={16} />
-          </button>
+          {e.effectiveStatus !== 'deactivated' && (
+            <button
+              type="button"
+              className="btn-icon hover:!bg-red-50 hover:!text-red-600"
+              title="Vô hiệu hóa nhân viên"
+              onClick={() => askDeactivate(e)}
+            >
+              <UserX size={16} />
+            </button>
+          )}
         </div>
       ),
     },
@@ -121,7 +194,10 @@ export default function Employees() {
 
   return (
     <div>
-      <PageHeader title="Quản lý nhân viên" description={`${items.length} nhân viên · ${working} đang làm việc`}>
+      <PageHeader
+        title="Quản lý nhân viên"
+        description={`${items.length} nhân viên · ${activeCount} đang làm việc${pendingCount ? ` · ${pendingCount} chờ kích hoạt` : ''}`}
+      >
         <button type="button" className="btn-primary" onClick={() => setFormState({ open: true, employee: null })}>
           <Plus size={16} /> Thêm nhân viên
         </button>
@@ -129,20 +205,35 @@ export default function Employees() {
 
       <div className="card overflow-hidden">
         <div className="grid grid-cols-1 gap-3 border-b border-slate-100 p-4 sm:grid-cols-2 xl:grid-cols-4">
-          <SearchInput value={search} onChange={setSearch} placeholder="Tìm tên, mã, SĐT, email, tài khoản..." className="sm:col-span-2" />
-          <select className="input" value={position} onChange={(e) => setPosition(e.target.value)} aria-label="Lọc theo chức vụ">
-            <option value="">Tất cả chức vụ</option>
-            {POSITIONS.map((p) => (
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="Tìm tên, mã NV, SĐT, email, chức danh..."
+            className="sm:col-span-2"
+          />
+          <select
+            className="input"
+            value={position}
+            onChange={(e) => setPosition(e.target.value)}
+            aria-label="Lọc theo chức danh"
+          >
+            <option value="">Tất cả chức danh</option>
+            {positionOptions.map((p) => (
               <option key={p} value={p}>
                 {p}
               </option>
             ))}
           </select>
-          <select className="input" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Lọc theo trạng thái">
+          <select
+            className="input"
+            value={status}
+            onChange={(e) => setStatus(e.target.value)}
+            aria-label="Lọc theo trạng thái"
+          >
             <option value="">Tất cả trạng thái</option>
             {EMPLOYEE_STATUS_LIST.map((s) => (
               <option key={s} value={s}>
-                {s}
+                {EMPLOYEE_STATUS[s]?.label || s}
               </option>
             ))}
           </select>
@@ -176,20 +267,26 @@ export default function Employees() {
         </DataState>
       </div>
 
-      <EmployeeForm open={formState.open} employee={formState.employee} onClose={closeForm} onSubmit={handleSubmit} />
+      <EmployeeForm
+        open={formState.open}
+        employee={formState.employee}
+        availableRoles={roles}
+        onClose={closeForm}
+        onSubmit={handleSubmit}
+      />
       <ConfirmDialog
-        open={Boolean(deleteTarget)}
+        open={Boolean(deactivateTarget)}
         danger
-        loading={deleting}
-        title="Xóa nhân viên"
+        loading={deactivating}
+        title="Vô hiệu hóa nhân viên"
         message={
           <>
-            Xóa nhân viên <b>{deleteTarget?.fullName}</b>? Hành động này không thể hoàn tác.
+            Vô hiệu hóa tài khoản nhân viên <b>{deactivateTarget?.fullName}</b> ({deactivateTarget?.employeeCode})? Nhân viên sẽ bị đăng xuất ngay lập tức khỏi hệ thống.
           </>
         }
-        confirmText="Xóa nhân viên"
-        onConfirm={confirmDelete}
-        onCancel={() => setDeleteTarget(null)}
+        confirmText="Vô hiệu hóa"
+        onConfirm={confirmDeactivate}
+        onCancel={() => setDeactivateTarget(null)}
       />
     </div>
   );

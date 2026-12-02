@@ -1,35 +1,78 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Loader2, Printer } from 'lucide-react';
 import Modal from '../../components/common/Modal.jsx';
 import { PaymentStatusBadge } from '../../components/common/StatusBadge.jsx';
 import { useSettings } from '../../../shared/contexts/SettingsContext.jsx';
-import { invoiceTotal } from '../../../shared/services/invoiceService.js';
-import { PAYMENT_METHODS } from '../../../shared/utils/constants.js';
-import { diffDays } from '../../../shared/utils/dateUtils.js';
+import { useToast } from '../../../shared/contexts/ToastContext.jsx';
+import invoiceService from '../../../shared/services/invoiceService.js';
+import { INVOICE_PAYMENT_METHODS, invoicePaymentMethodLabel } from '../../../shared/utils/constants.js';
 import { printModalContent } from '../../utils/print.js';
-import { formatCurrency, formatDate, formatDateTime } from '../../../shared/utils/formatters.js';
+import { formatCurrency, formatDateTime, parseMoney } from '../../../shared/utils/formatters.js';
 
-// Chi tiết hóa đơn: xem, in và xác nhận thanh toán.
-export default function InvoiceDetailModal({ invoice, onClose, onPay }) {
+// Chi tiết hóa đơn bất biến: tải đầy đủ lines, prepaidAllocations, payments & thu phần còn thiếu tại quầy.
+export default function InvoiceDetailModal({ invoice, onClose, onPaid }) {
   const { hotel } = useSettings();
-  const [method, setMethod] = useState(PAYMENT_METHODS[0]);
+  const toast = useToast();
+
+  const [detail, setDetail] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [method, setMethod] = useState('cash');
+  const [amountInput, setAmountInput] = useState('');
+  const [note, setNote] = useState('');
   const [paying, setPaying] = useState(false);
 
+  const loadDetail = useCallback(async (id) => {
+    if (!id) return;
+    setLoading(true);
+    try {
+      const res = await invoiceService.getById(id);
+      setDetail(res);
+      setAmountInput(res?.invoice?.remainingDueAmount > 0 ? String(Math.round(res.invoice.remainingDueAmount)) : '');
+    } catch (e) {
+      toast.error(e.message || 'Không thể tải chi tiết hóa đơn');
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
   useEffect(() => {
-    if (invoice) setMethod(invoice.paymentMethod || PAYMENT_METHODS[0]);
-  }, [invoice]);
+    if (!invoice?.id) {
+      setDetail(null);
+      return;
+    }
+    setMethod('cash');
+    setNote('');
+    loadDetail(invoice.id);
+  }, [invoice?.id, loadDetail]);
 
   if (!invoice) return null;
 
-  const unpaid = invoice.paymentStatus === 'Chưa thanh toán';
-  const items = invoice.serviceItems || [];
-  const nights = Math.max(1, diffDays(invoice.checkIn, invoice.checkOut));
-  const total = invoiceTotal(invoice);
+  const inv = detail?.invoice || invoice;
+  const lines = detail?.lines || [];
+  const payments = detail?.payments || [];
+  const prepaid = detail?.prepaidAllocations || [];
+  const remaining = parseMoney(inv.remainingDueAmount);
+  const canPay = inv.status !== 'paid' && remaining > 0;
 
-  const pay = async () => {
+  const recordPayment = async () => {
+    const amt = parseMoney(amountInput);
+    if (amt <= 0 || amt > remaining) {
+      toast.error(`Số tiền thanh toán phải lớn hơn 0 và không vượt quá ${formatCurrency(remaining)}`);
+      return;
+    }
     setPaying(true);
     try {
-      await onPay(invoice, method);
+      const res = await invoiceService.recordPayment(inv.id, {
+        method,
+        amount: amt,
+        note: note || `Thu tiền tại quầy (${invoicePaymentMethodLabel(method)})`,
+      });
+      toast.success(`Đã ghi nhận thanh toán ${formatCurrency(amt)} cho hóa đơn ${inv.referenceCode}`);
+      setNote('');
+      await loadDetail(inv.id);
+      onPaid?.(res.invoice);
+    } catch (e) {
+      toast.error(e.message || 'Không thể ghi nhận thanh toán');
     } finally {
       setPaying(false);
     }
@@ -39,26 +82,11 @@ export default function InvoiceDetailModal({ invoice, onClose, onPay }) {
     <Modal
       open
       onClose={paying ? undefined : onClose}
-      title={`Hóa đơn ${invoice.id}`}
-      subtitle={`Lập lúc ${formatDateTime(invoice.createdAt)}`}
+      title={`Hóa đơn ${inv.referenceCode || inv.id}`}
+      subtitle={`Phát hành lúc ${formatDateTime(inv.issuedAt || inv.createdAt)}`}
       size="lg"
       footer={
         <>
-          {unpaid && (
-            <div className="mr-auto flex items-center gap-2">
-              <select className="input !w-44" value={method} onChange={(e) => setMethod(e.target.value)} disabled={paying} aria-label="Phương thức thanh toán">
-                {PAYMENT_METHODS.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-              <button type="button" className="btn-primary" onClick={pay} disabled={paying}>
-                {paying ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
-                Xác nhận thanh toán
-              </button>
-            </div>
-          )}
           <button type="button" className="btn-secondary" onClick={onClose} disabled={paying}>
             Đóng
           </button>
@@ -79,98 +107,162 @@ export default function InvoiceDetailModal({ invoice, onClose, onPay }) {
           </div>
           <div className="sm:text-right">
             <p className="text-xl font-bold uppercase tracking-wide text-navy-800">Hóa đơn</p>
-            <p className="font-semibold text-slate-700">{invoice.id}</p>
+            <p className="font-mono font-semibold text-slate-700">{inv.referenceCode}</p>
             <div className="mt-1">
-              <PaymentStatusBadge status={invoice.paymentStatus} />
+              <PaymentStatusBadge status={inv.status} />
             </div>
           </div>
         </div>
 
         <div className="grid grid-cols-1 gap-x-6 gap-y-1.5 py-4 sm:grid-cols-2">
-          <p>
-            <span className="text-slate-400">Khách hàng: </span>
-            <b className="text-slate-800">{invoice.customerName}</b>
-          </p>
+          {invoice.customerName && (
+            <p>
+              <span className="text-slate-400">Khách hàng: </span>
+              <b className="text-slate-800">{invoice.customerName}</b>
+            </p>
+          )}
           <p>
             <span className="text-slate-400">Mã đặt phòng: </span>
-            <b className="text-slate-800">{invoice.bookingId}</b>
+            <b className="font-mono text-xs text-slate-800">{inv.bookingId}</b>
           </p>
-          <p>
-            <span className="text-slate-400">Phòng: </span>
-            <b className="text-slate-800">{invoice.roomCode}</b>
-          </p>
-          <p>
-            <span className="text-slate-400">Lưu trú: </span>
-            <b className="text-slate-800">
-              {formatDate(invoice.checkIn)} – {formatDate(invoice.checkOut)} ({nights} đêm)
-            </b>
-          </p>
-          <p>
-            <span className="text-slate-400">Phương thức thanh toán: </span>
-            <b className="text-slate-800">{invoice.paymentMethod}</b>
-          </p>
-          {invoice.paidAt && (
+          {inv.paidAt && (
             <p>
-              <span className="text-slate-400">Thanh toán lúc: </span>
-              <b className="text-slate-800">{formatDateTime(invoice.paidAt)}</b>
+              <span className="text-slate-400">Tất toán lúc: </span>
+              <b className="text-slate-800">{formatDateTime(inv.paidAt)}</b>
             </p>
           )}
         </div>
 
+        {/* Danh sách dòng hóa đơn bất biến */}
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[480px] text-left">
-            <thead>
-              <tr className="border-y border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                <th className="px-3 py-2 font-semibold">Hạng mục</th>
-                <th className="px-3 py-2 text-right font-semibold">SL</th>
-                <th className="px-3 py-2 text-right font-semibold">Đơn giá</th>
-                <th className="px-3 py-2 text-right font-semibold">Thành tiền</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              <tr>
-                <td className="px-3 py-2">Tiền phòng {invoice.roomCode}</td>
-                <td className="px-3 py-2 text-right">{nights} đêm</td>
-                <td className="px-3 py-2 text-right">{formatCurrency(invoice.roomCharge / nights)}</td>
-                <td className="px-3 py-2 text-right font-medium">{formatCurrency(invoice.roomCharge)}</td>
-              </tr>
-              {items.map((it, i) => (
-                <tr key={`${it.name}-${i}`}>
-                  <td className="px-3 py-2">{it.name}</td>
-                  <td className="px-3 py-2 text-right">{it.qty}</td>
-                  <td className="px-3 py-2 text-right">{formatCurrency(it.price)}</td>
-                  <td className="px-3 py-2 text-right font-medium">{formatCurrency(it.qty * it.price)}</td>
+          {loading && !detail ? (
+            <p className="py-6 text-center text-slate-400">Đang tải chi tiết hóa đơn...</p>
+          ) : (
+            <table className="w-full min-w-[520px] text-left">
+              <thead>
+                <tr className="border-y border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                  <th className="px-3 py-2 font-semibold">Hạng mục</th>
+                  <th className="px-3 py-2 text-right font-semibold">SL</th>
+                  <th className="px-3 py-2 text-right font-semibold">Đơn giá</th>
+                  <th className="px-3 py-2 text-right font-semibold">VAT</th>
+                  <th className="px-3 py-2 text-right font-semibold">Thành tiền</th>
                 </tr>
-              ))}
-              {items.length === 0 && (
-                <tr>
-                  <td colSpan={4} className="px-3 py-2 text-slate-400">
-                    Không sử dụng dịch vụ.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {lines.map((line) => (
+                  <tr key={line.id || line.lineNo}>
+                    <td className="px-3 py-2">{line.description}</td>
+                    <td className="px-3 py-2 text-right">{line.quantity}</td>
+                    <td className="px-3 py-2 text-right">{formatCurrency(line.unitPrice)}</td>
+                    <td className="px-3 py-2 text-right text-slate-500">
+                      {Math.round(line.vatRate * 100)}% ({formatCurrency(line.vatAmount)})
+                    </td>
+                    <td className="px-3 py-2 text-right font-medium">{formatCurrency(line.lineTotal)}</td>
+                  </tr>
+                ))}
+                {lines.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="px-3 py-4 text-center text-slate-400">
+                      Không có dòng hạng mục.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          )}
         </div>
 
-        <div className="ml-auto mt-4 w-full space-y-1.5 sm:w-72">
+        {/* Tổng hợp tiền & VAT */}
+        <div className="ml-auto mt-4 w-full space-y-1.5 sm:w-80">
           <div className="flex justify-between text-slate-600">
-            <span>Tiền phòng</span>
-            <span>{formatCurrency(invoice.roomCharge)}</span>
+            <span>Tạm tính (chưa VAT)</span>
+            <span>{formatCurrency(inv.subtotalAmount)}</span>
           </div>
           <div className="flex justify-between text-slate-600">
-            <span>Tiền dịch vụ</span>
-            <span>{formatCurrency(invoice.serviceCharge)}</span>
-          </div>
-          <div className="flex justify-between text-slate-600">
-            <span>Phụ thu</span>
-            <span>{formatCurrency(invoice.surcharge)}</span>
+            <span>Thuế VAT</span>
+            <span>{formatCurrency(inv.vatAmount)}</span>
           </div>
           <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-navy-900">
-            <span>Tổng cộng</span>
-            <span>{formatCurrency(total)}</span>
+            <span>Tổng hóa đơn</span>
+            <span>{formatCurrency(inv.totalAmount)}</span>
+          </div>
+          <div className="flex justify-between text-emerald-700">
+            <span>Đã thanh toán (trả trước + tại quầy)</span>
+            <span>- {formatCurrency(inv.alreadyPaidAmount)}</span>
+          </div>
+          <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-amber-700">
+            <span>Còn phải thu</span>
+            <span>{formatCurrency(remaining)}</span>
           </div>
         </div>
+
+        {/* Lịch sử thanh toán trước & tại quầy */}
+        {(prepaid.length > 0 || payments.length > 0) && (
+          <div className="mt-5 space-y-2 rounded-xl bg-slate-50 p-4 text-xs">
+            <p className="font-semibold uppercase tracking-wide text-slate-500">Lịch sử thanh toán</p>
+            {prepaid.map((a) => (
+              <div key={a.id} className="flex items-center justify-between text-slate-600">
+                <span>
+                  Thanh toán trước ({a.source === 'wallet' ? 'Ví khách hàng' : 'Chuyển khoản SePay'}) · {formatDateTime(a.settledAt)}
+                </span>
+                <span className="font-semibold text-emerald-700">{formatCurrency(a.amount)}</span>
+              </div>
+            ))}
+            {payments.map((p) => (
+              <div key={p.id} className="flex items-center justify-between text-slate-600">
+                <span>
+                  <span className="font-mono">{p.referenceCode}</span> · {invoicePaymentMethodLabel(p.method)} · {formatDateTime(p.recordedAt)}
+                </span>
+                <span className="font-semibold text-emerald-700">{formatCurrency(p.amount)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Form thu tiền tại quầy nếu còn thiếu */}
+        {canPay && (
+          <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50/70 p-4">
+            <p className="mb-3 text-sm font-semibold text-navy-900">Thu tiền tại quầy (Ghi nhận thanh toán)</p>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <select
+                className="input bg-white"
+                value={method}
+                onChange={(e) => setMethod(e.target.value)}
+                disabled={paying}
+                aria-label="Phương thức thanh toán"
+              >
+                {INVOICE_PAYMENT_METHODS.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="number"
+                min="1"
+                max={Math.round(remaining)}
+                step="1000"
+                value={amountInput}
+                onChange={(e) => setAmountInput(e.target.value)}
+                disabled={paying}
+                placeholder="Số tiền thu (VND)"
+                className="input bg-white"
+              />
+              <button type="button" className="btn-primary" onClick={recordPayment} disabled={paying}>
+                {paying ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
+                Xác nhận thu tiền
+              </button>
+            </div>
+            <input
+              type="text"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              disabled={paying}
+              placeholder="Ghi chú thanh toán (tùy chọn)..."
+              className="input mt-2.5 bg-white"
+            />
+          </div>
+        )}
 
         <p className="mt-6 text-center text-xs text-slate-400">Cảm ơn quý khách đã lựa chọn {hotel.name}.</p>
       </div>

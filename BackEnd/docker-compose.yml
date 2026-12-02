@@ -2,6 +2,20 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: hotel-postgres
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track=all
+      - -c
+      - log_min_duration_statement=500
+      - -c
+      - log_lock_waits=on
+      - -c
+      - log_temp_files=0
+      - -c
+      - max_connections=100
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-hotel}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hotel_dev_pass}
@@ -21,7 +35,7 @@ services:
   redis:
     image: redis:7-alpine
     container_name: hotel-redis
-    command: ["redis-server", "--appendonly", "yes"]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
     ports:
       - "${REDIS_PORT:-6379}:6379"
     volumes:
@@ -34,7 +48,7 @@ services:
       start_period: 3s
 
   minio:
-    image: minio/minio:latest
+    image: ghcr.io/coollabsio/minio:latest
     container_name: hotel-minio
     command: server /data --console-address ":9001"
     environment:
@@ -53,7 +67,7 @@ services:
       start_period: 5s
 
   minio-init:
-    image: minio/minio:latest
+    image: ghcr.io/coollabsio/minio:latest
     container_name: hotel-minio-init
     depends_on:
       minio:

@@ -1,10 +1,10 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import authService from '../services/authService.js';
+import { AUTH_EXPIRED_EVENT } from '../../shared/services/api.js';
 import { DEFAULT_PERMISSIONS } from '../utils/permissions.js';
 
 const AuthContext = createContext(null);
 
-const SESSION_KEY = 'hms_session';
 const PERMISSION_KEY = 'hms_permissions';
 
 const readJson = (storage, key) => {
@@ -16,48 +16,62 @@ const readJson = (storage, key) => {
   }
 };
 
-const readSession = () => {
-  const inLocal = readJson(localStorage, SESSION_KEY);
-  if (inLocal) return { ...inLocal, remember: true };
-  const inSession = readJson(sessionStorage, SESSION_KEY);
-  return inSession ? { ...inSession, remember: false } : null;
-};
-
-const saveSession = (session) => {
-  localStorage.removeItem(SESSION_KEY);
-  sessionStorage.removeItem(SESSION_KEY);
-  if (!session) return;
-  const { remember, ...data } = session;
-  (remember ? localStorage : sessionStorage).setItem(SESSION_KEY, JSON.stringify(data));
-};
-
 export function AuthProvider({ children }) {
-  const [session, setSession] = useState(readSession);
+  const [session, setSession] = useState(null);
+  const [initializing, setInitializing] = useState(true);
   const [permissions, setPermissions] = useState(() => ({
     ...DEFAULT_PERMISSIONS,
     ...(readJson(localStorage, PERMISSION_KEY) || {}),
   }));
 
-  const login = useCallback(async (username, password, remember = true) => {
-    const { user, token } = await authService.login(username, password);
+  useEffect(() => {
+    let cancelled = false;
+
+    authService
+      .restoreSession()
+      .then((restored) => {
+        if (!cancelled && restored) {
+          setSession({ ...restored, remember: true });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setInitializing(false);
+      });
+
+    const onExpired = () => {
+      setSession(null);
+    };
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
+    };
+  }, []);
+
+  const login = useCallback(async (email, password, remember = true) => {
+    const { user, token } = await authService.login(email, password);
     const next = { user, token, remember };
-    saveSession(next);
     setSession(next);
     return user;
   }, []);
 
-  const logout = useCallback(() => {
-    saveSession(null);
+  const activateAccount = useCallback(async (token, password) => {
+    const res = await authService.activateAccount(token, password);
+    const next = { ...res, remember: true };
+    setSession(next);
+    return res.user;
+  }, []);
+
+  const logout = useCallback(async (all = false) => {
+    await authService.logout(all);
     setSession(null);
   }, []);
 
-  // Cập nhật thông tin hồ sơ của người đang đăng nhập (sau khi đổi tên / email).
+  // Cập nhật thông tin hồ sơ của người đang đăng nhập (sau khi đổi tên / hồ sơ).
   const updateUser = useCallback((patch) => {
     setSession((prev) => {
       if (!prev) return prev;
-      const next = { ...prev, user: { ...prev.user, ...patch } };
-      saveSession(next);
-      return next;
+      return { ...prev, user: { ...prev.user, ...patch } };
     });
   }, []);
 
@@ -77,25 +91,40 @@ export function AuthProvider({ children }) {
 
   const user = session?.user ?? null;
 
-  // Quản trị viên luôn có toàn quyền để không tự khóa mình khỏi hệ thống.
+  // Root Admin (system-administrator) luôn có toàn quyền để không tự khóa mình khỏi hệ thống.
   const hasAccess = useCallback(
-    (module) => !!user && (user.role === 'admin' || (permissions[user.role] || []).includes(module)),
+    (module) =>
+      !!user &&
+      (user.isRoot || user.role === 'admin' || (permissions[user.role] || []).includes(module)),
     [user, permissions],
   );
 
   const value = useMemo(
     () => ({
       user,
+      initializing,
       isAuthenticated: !!user,
       permissions,
       login,
+      activateAccount,
       logout,
       updateUser,
       updatePermissions,
       resetPermissions,
       hasAccess,
     }),
-    [user, permissions, login, logout, updateUser, updatePermissions, resetPermissions, hasAccess],
+    [
+      user,
+      initializing,
+      permissions,
+      login,
+      activateAccount,
+      logout,
+      updateUser,
+      updatePermissions,
+      resetPermissions,
+      hasAccess,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

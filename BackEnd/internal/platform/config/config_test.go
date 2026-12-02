@@ -55,6 +55,9 @@ func TestLoadFrom_ValidDefaults(t *testing.T) {
 	if cfg.SMTPPort != 1025 || cfg.SMTPHost != "localhost" {
 		t.Errorf("SMTP = %s:%d, want localhost:1025", cfg.SMTPHost, cfg.SMTPPort)
 	}
+	if cfg.DBStatementTimeout != 10*time.Second || cfg.DBLockTimeout != 5*time.Second || cfg.DBIdleInTxTimeout != 30*time.Second || cfg.DBSlowQueryThresh != 250*time.Millisecond {
+		t.Errorf("unexpected DB timeout defaults: stmt=%v lock=%v idle=%v slow=%v", cfg.DBStatementTimeout, cfg.DBLockTimeout, cfg.DBIdleInTxTimeout, cfg.DBSlowQueryThresh)
+	}
 }
 
 func TestLoadFrom_MissingRequiredVars(t *testing.T) {

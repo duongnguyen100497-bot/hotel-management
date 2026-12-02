@@ -1,4 +1,3 @@
-import { delay } from '../../shared/services/api.js';
 import { firstError, isEmail, isPhone, minLength, required } from '../../shared/utils/validators.js';
 
 // Yêu cầu hỗ trợ từ trang Liên hệ.
@@ -26,7 +25,6 @@ export function validateSupport(v) {
 
 const supportService = {
   async submit(values) {
-    await delay(500);
     const errors = validateSupport(values);
     if (Object.keys(errors).length) throw Object.assign(new Error('Thông tin chưa hợp lệ'), { fields: errors });
     let list = [];

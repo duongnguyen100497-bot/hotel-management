@@ -1,19 +1,37 @@
 import bookingService from '../../shared/services/bookingService.js';
+import walletService from '../../shared/services/walletService.js';
 import customerRoomService from './customerRoomService.js';
-import { persistOnlineData } from '../../shared/services/onlineDataStore.js';
-import { delay } from '../../shared/services/api.js';
-import { countNights, totalGuests, validateSearch } from '../utils/bookingSearch.js';
-import { calcPricing } from '../utils/pricing.js';
-import { cancelEligibility } from '../utils/bookingRules.js';
+import api, { createIdempotencyKey } from '../../shared/services/api.js';
+import { parseMoney } from '../../shared/utils/formatters.js';
+import { NATIONALITY_OPTIONS } from '../../shared/utils/constants.js';
 import { firstError, isEmail, isPhone, minLength, required } from '../../shared/utils/validators.js';
 
-export const PAYMENT_METHODS = {
-  hotel: { label: 'Thanh toán tại khách sạn', available: true },
-  transfer: { label: 'Chuyển khoản ngân hàng', available: true },
-  card: { label: 'Thẻ thanh toán trực tuyến', available: false },
+export const PAYMENT_MODES = {
+  wallet: {
+    key: 'wallet',
+    label: 'Thanh toán bằng Ví của tôi',
+    hint: 'Trừ trực tiếp 100% số dư khả dụng trong ví và xác nhận đặt phòng ngay lập tức.',
+  },
+  sepay: {
+    key: 'sepay',
+    label: 'Chuyển khoản ngân hàng (SePay)',
+    hint: 'Tạo mã tham chiếu HMS duy nhất; sau khi chuyển khoản đúng số tiền, hệ thống tự động xác nhận.',
+  },
+  split: {
+    key: 'split',
+    label: 'Kết hợp Ví + Chuyển khoản SePay',
+    hint: 'Tạm giữ một phần từ ví của bạn và chuyển khoản phần còn lại qua SePay.',
+  },
 };
 
 export const SPECIAL_REQUEST_MAX = 500;
+
+export function toNationalityCode(value) {
+  if (!value) return 'VN';
+  const found = NATIONALITY_OPTIONS.find((n) => n.value === value || n.label === value);
+  if (found) return found.value;
+  return String(value).trim().toUpperCase().slice(0, 8) || 'VN';
+}
 
 export function validateGuest(v) {
   const errors = {};
@@ -27,105 +45,175 @@ export function validateGuest(v) {
 }
 
 const customerBookingService = {
-  // Tạo đặt phòng trực tuyến. Mỗi phòng là một booking riêng (Pending) để Admin xử lý như booking thường.
-  // Chống đặt trùng: kiểm tra lại phòng trống ngay lúc gửi; bookingService.create tiếp tục chặn trùng lịch
-  // theo phòng. Nếu không đủ phòng thì hoàn tác các phòng đã giữ trước đó.
-  async createBooking({ customer, guest, roomType, search, paymentMethod }) {
-    await delay(400);
-    const searchErrors = validateSearch(search);
-    if (Object.keys(searchErrors).length) throw new Error(Object.values(searchErrors)[0]);
+  async quote({ roomTypeId, rooms = 1, checkIn, checkOut, adults = 2, children = 0 }) {
+    return bookingService.quoteAvailability({
+      checkIn,
+      checkOut,
+      items: [{ roomTypeId, roomCount: Number(rooms || 1) }],
+      adults: Number(adults || 1),
+      children: Number(children || 0),
+    });
+  },
+
+  async listRoomAvailability({ roomTypeId, checkIn, checkOut }) {
+    return bookingService.listRoomAvailability({ roomTypeId, checkIn, checkOut });
+  },
+
+  async createHold({ roomTypeId, rooms = 1, roomIds = [], checkIn, checkOut, adults = 2, children = 0 }) {
+    const item = { roomTypeId, roomCount: Number(rooms || 1) };
+    if (Array.isArray(roomIds) && roomIds.length > 0) {
+      item.roomIds = roomIds;
+      item.roomCount = roomIds.length;
+    }
+    return bookingService.createHold({
+      checkIn,
+      checkOut,
+      items: [item],
+      adults: Number(adults || 1),
+      children: Number(children || 0),
+    });
+  },
+
+  async releaseHold(holdId, holdToken) {
+    return bookingService.releaseHold(holdId, holdToken);
+  },
+
+  // Chuyển đổi hold (đơn hoặc nhóm) thành booking thật trên Backend.
+  async submitBookingFromHold({ hold, guest, search, idempotencyKey = createIdempotencyKey() }) {
     const guestErrors = validateGuest(guest);
-    if (Object.keys(guestErrors).length) throw Object.assign(new Error('Thông tin khách hàng chưa hợp lệ'), { fields: guestErrors });
-    const method = PAYMENT_METHODS[paymentMethod];
-    if (!method || !method.available) throw new Error('Phương thức thanh toán này hiện chưa khả dụng');
-
-    const wanted = Number(search.rooms);
-    if (totalGuests(search) > roomType.capacity * wanted) {
-      throw new Error(`${roomType.name} chứa tối đa ${roomType.capacity} khách mỗi phòng. Hãy tăng số phòng hoặc chọn hạng khác.`);
+    if (Object.keys(guestErrors).length) {
+      throw Object.assign(new Error('Thông tin khách hàng chưa hợp lệ'), { fields: guestErrors });
     }
 
-    const nights = countNights(search.checkIn, search.checkOut);
-    const pricing = calcPricing({ price: roomType.price, nights, rooms: wanted, promoPercent: roomType.promoPercent });
-    const perRoom = {
-      serviceFee: Math.round(pricing.serviceFee / wanted),
-      vat: Math.round(pricing.vat / wanted),
+    const representativeGuest = {
+      fullName: guest.fullName.trim(),
+      phone: guest.phone.replace(/[\s.-]/g, '').trim(),
+      email: guest.email.trim().toLowerCase(),
+      nationalityCode: toNationalityCode(guest.nationality),
+      specialRequest: (guest.request || '').trim(),
     };
-    const groupId = `GRP${Date.now().toString(36).toUpperCase()}`;
-    const created = [];
-    const tried = new Set();
 
-    try {
-      for (let i = 0; i < wanted; i += 1) {
-        let placed = false;
-        // Thử lần lượt các phòng còn trống (loại trừ phòng đã thử) đến khi giữ được một phòng.
-        // eslint-disable-next-line no-await-in-loop
-        while (!placed) {
-          // eslint-disable-next-line no-await-in-loop
-          const free = (await customerRoomService.pickRooms(roomType.type, search.checkIn, search.checkOut, 1, [...tried]))[0];
-          if (!free) throw new Error('Rất tiếc, hạng phòng này vừa hết phòng cho ngày bạn chọn. Vui lòng chọn ngày hoặc hạng phòng khác.');
-          tried.add(free.code);
-          const guestsHere = Math.ceil(totalGuests(search) / wanted);
-          try {
-            // eslint-disable-next-line no-await-in-loop
-            const booking = await bookingService.create({
-              customerId: customer.id,
-              customerName: guest.fullName.trim(),
-              phone: guest.phone.replace(/[\s.-]/g, ''),
-              roomType: roomType.type,
-              roomCode: free.code,
-              checkIn: search.checkIn,
-              checkOut: search.checkOut,
-              guests: guestsHere,
-              total: pricing.perNight * nights, // tiền phòng, cùng cách tính với Admin
-              status: 'Pending',
-              note: `[Đặt trực tuyến] ${(guest.request || '').trim()}`.trim(),
-              // Trường bổ sung của đặt phòng trực tuyến (Admin bỏ qua nếu không dùng)
-              source: 'online',
-              groupId,
-              contactEmail: guest.email.trim().toLowerCase(),
-              nationality: guest.nationality,
-              adults: Number(search.adults),
-              children: Number(search.children),
-              serviceFee: perRoom.serviceFee,
-              vat: perRoom.vat,
-              grandTotal: pricing.perNight * nights + perRoom.serviceFee + perRoom.vat,
-              paymentMethod: method.label,
-              paymentStatus: 'Chưa thanh toán',
-            });
-            created.push(booking);
-            placed = true;
-          } catch (e) {
-            // Phòng vừa bị người khác giữ: thử phòng khác. Lỗi khác thì dừng.
-            if (!/đã có đặt phòng/.test(e.message)) throw e;
-          }
-        }
-      }
-    } catch (e) {
-      // Hoàn tác các phòng đã giữ để không để lại booking dở dang.
-      // eslint-disable-next-line no-await-in-loop
-      for (const b of created) await bookingService.remove(b.id).catch(() => {});
-      throw e;
+    if (hold.holdMode === 'group' && hold.groupHoldId) {
+      const group = await bookingService.createGroup(
+        {
+          groupHoldId: hold.groupHoldId,
+          holdToken: hold.holdToken,
+          adults: Number(search.adults || 1),
+          children: Number(search.children || 0),
+          specialRequest: (guest.request || '').trim(),
+          representativeGuest,
+        },
+        idempotencyKey,
+      );
+      return {
+        mode: 'group',
+        group,
+        bookings: group.bookings || [],
+        referenceCode: group.referenceCode,
+        totalAmount: group.totalAmount,
+        bookingGroupId: group.id,
+        bookingId: null,
+      };
     }
 
-    persistOnlineData();
-    return { groupId, bookings: created, pricing };
+    const booking = await bookingService.create(
+      {
+        holdId: hold.holdId,
+        holdToken: hold.holdToken,
+        adults: Number(search.adults || 1),
+        children: Number(search.children || 0),
+        specialRequest: (guest.request || '').trim(),
+        representativeGuest,
+      },
+      idempotencyKey,
+    );
+    return {
+      mode: 'individual',
+      group: null,
+      bookings: [booking],
+      referenceCode: booking.referenceCode,
+      totalAmount: booking.totalAmount,
+      bookingGroupId: null,
+      bookingId: booking.id,
+    };
   },
 
-  async listMine(customerId) {
-    const all = await bookingService.getByCustomer(customerId);
-    return all.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '') || b.id.localeCompare(a.id));
+  async getActivePaymentIntent({ bookingId, bookingGroupId }) {
+    return walletService.getActivePaymentIntent({ bookingId, bookingGroupId });
   },
 
-  // Khách hủy đặt phòng của chính mình, theo chính sách hủy.
-  async cancelMine(customerId, bookingId, checkInTime) {
-    const mine = await bookingService.getByCustomer(customerId);
-    const booking = mine.find((b) => b.id === bookingId);
-    if (!booking) throw new Error('Không tìm thấy đặt phòng của bạn');
-    const rule = cancelEligibility(booking, checkInTime);
-    if (!rule.ok) throw new Error(rule.reason);
-    const updated = await bookingService.cancel(bookingId);
-    persistOnlineData();
-    return updated;
+  async getPaymentIntent(intentId) {
+    return walletService.getPaymentIntent(intentId);
+  },
+
+  async createPaymentIntent({ bookingId, bookingGroupId, walletAmount = 0 }, idempotencyKey = createIdempotencyKey()) {
+    return walletService.createPaymentIntent({ bookingId, bookingGroupId, walletAmount }, idempotencyKey);
+  },
+
+  async cancelPaymentIntent(intentId) {
+    return walletService.cancelPaymentIntent(intentId);
+  },
+
+  async applyRoomPromotion({ bookingId, bookingGroupId, code }) {
+    const url = bookingGroupId
+      ? `/booking-groups/${encodeURIComponent(bookingGroupId)}/promotion`
+      : `/bookings/${encodeURIComponent(bookingId)}/promotion`;
+    const { data } = await api.post(url, { code: String(code || '').trim().toUpperCase() });
+    const res = data?.data || data;
+    return {
+      ...res,
+      originalSubtotal: parseMoney(res?.originalSubtotal),
+      discountAmount: parseMoney(res?.discountAmount),
+      subtotalAfter: parseMoney(res?.subtotalAfter),
+      vatAfter: parseMoney(res?.vatAfter),
+      totalAfter: parseMoney(res?.totalAfter),
+    };
+  },
+
+  async removeRoomPromotion({ bookingId, bookingGroupId }) {
+    const url = bookingGroupId
+      ? `/booking-groups/${encodeURIComponent(bookingGroupId)}/promotion`
+      : `/bookings/${encodeURIComponent(bookingId)}/promotion`;
+    const { data } = await api.delete(url);
+    return data?.data || data;
+  },
+
+  async confirmFreeBooking({ bookingId, bookingGroupId }) {
+    const url = bookingGroupId
+      ? `/booking-groups/${encodeURIComponent(bookingGroupId)}/confirm-free`
+      : `/bookings/${encodeURIComponent(bookingId)}/confirm-free`;
+    const { data } = await api.post(url);
+    return data?.data || data;
+  },
+
+  async getBookingStatus({ bookingId, bookingGroupId }) {
+    if (bookingGroupId) {
+      const group = await bookingService.getGroup(bookingGroupId);
+      return { status: group.status, group, bookings: group.bookings || [] };
+    }
+    const booking = await bookingService.getById(bookingId);
+    return { status: booking.status, group: null, bookings: [booking] };
+  },
+
+  async listMine() {
+    const [bookings, roomTypes] = await Promise.all([
+      bookingService.listMine({ limit: 100 }),
+      customerRoomService.searchRoomTypes().catch(() => []),
+    ]);
+    const rtMap = new Map(roomTypes.map((rt) => [rt.roomTypeId, rt]));
+    return bookings.map((b) => {
+      const rt = rtMap.get(b.roomTypeId);
+      return {
+        ...b,
+        roomTypeName: rt?.name || b.roomType || 'Hạng phòng',
+        roomTypeCode: rt?.code || '',
+        roomImage: rt?.images?.[0] || '',
+      };
+    });
+  },
+
+  async cancelMine(bookingId, reason = 'Khách hàng tự hủy trên website') {
+    return bookingService.cancel(bookingId, reason);
   },
 };
 

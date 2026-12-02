@@ -1,61 +1,15 @@
-import customerService from '../../shared/services/customerService.js';
-import { persistOnlineData } from '../../shared/services/onlineDataStore.js';
-import { delay } from '../../shared/services/api.js';
-import { hashPassword, passwordIssues, randomSalt } from '../utils/password.js';
+import api, {
+  clearAccessToken,
+  refreshAuthSession,
+  setAccessToken,
+} from '../../shared/services/api.js';
+import { passwordIssues } from '../utils/password.js';
 import { firstError, isEmail, isPhone, minLength, required } from '../../shared/utils/validators.js';
 
-// Xác thực khách hàng (tách biệt hoàn toàn với đăng nhập Admin: khóa lưu trữ riêng, không dùng chung phiên).
-// Tài khoản khách gắn với một bản ghi khách hàng (customerId) trong dữ liệu Admin để lễ tân thấy cùng một người.
-const ACCOUNTS_KEY = 'hms_customer_accounts';
-const SESSION_KEY = 'hms_customer_session';
-
-// Tài khoản DEMO gắn với khách KH001 (có sẵn lịch sử đặt phòng) để xem thử "Đặt phòng của tôi".
-export const DEMO_ACCOUNT = { email: 'demo@grandnavy.vn', password: 'Demo@123', customerId: 'KH001' };
-
-const store = (kind) => {
-  try {
-    return window[kind];
-  } catch {
-    return null;
-  }
-};
-const readJson = (storage, key, fallback) => {
-  try {
-    const raw = storage?.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
-};
-const writeJson = (storage, key, value) => {
-  try {
-    storage?.setItem(key, JSON.stringify(value));
-  } catch {
-    /* ignore */
-  }
-};
+// Tài khoản DEMO từ `make seed-demo`.
+export const DEMO_ACCOUNT = { email: 'customer1@example.com', password: 'DemoUser123!', customerId: null };
 
 const normEmail = (e) => String(e || '').trim().toLowerCase();
-const loadAccounts = () => readJson(store('localStorage'), ACCOUNTS_KEY, []);
-const saveAccounts = (list) => writeJson(store('localStorage'), ACCOUNTS_KEY, list);
-
-async function ensureDemo() {
-  const list = loadAccounts();
-  if (list.some((a) => a.email === DEMO_ACCOUNT.email)) return list;
-  const salt = randomSalt();
-  const demo = {
-    id: 'TK-DEMO',
-    customerId: DEMO_ACCOUNT.customerId,
-    email: DEMO_ACCOUNT.email,
-    salt,
-    passwordHash: await hashPassword(DEMO_ACCOUNT.password, salt),
-    createdAt: new Date().toISOString(),
-    demo: true,
-  };
-  const next = [demo, ...list];
-  saveAccounts(next);
-  return next;
-}
 
 export function validateRegister(v) {
   const errors = {};
@@ -80,104 +34,131 @@ export function validateLogin(v) {
   return errors;
 }
 
-const toView = (account) => {
-  const customer = customerService.internal.get().find((c) => c.id === account.customerId) || null;
-  return { account: { id: account.id, email: account.email, customerId: account.customerId, demo: Boolean(account.demo) }, customer };
-};
+function mapMeToCustomerSession(me, fallbackUser = null) {
+  const u = me?.user || fallbackUser || {};
+  const c = me?.customer || null;
+  const customer = c
+    ? {
+        id: c.id,
+        fullName: c.fullName || u.displayName || '',
+        email: c.email || u.email || '',
+        phone: c.phone || '',
+        idNumber: c.governmentId || '',
+        governmentId: c.governmentId || '',
+        nationality: c.nationalityCode || 'VN',
+        nationalityCode: c.nationalityCode || 'VN',
+        address: c.address || '',
+        version: c.version ?? 1,
+      }
+    : {
+        id: u.id,
+        fullName: u.displayName || '',
+        email: u.email || '',
+        phone: '',
+        idNumber: '',
+        nationality: 'VN',
+        address: '',
+      };
+
+  return {
+    account: {
+      id: u.id,
+      email: u.email || '',
+      customerId: customer.id,
+      kind: u.kind || 'customer',
+      demo: false,
+    },
+    customer,
+  };
+}
+
+async function fetchCustomerMe(fallbackUser = null) {
+  const { data } = await api.get('/me');
+  return mapMeToCustomerSession(data, fallbackUser);
+}
 
 const customerAuthService = {
-  // Khôi phục phiên đăng nhập (đồng bộ, dùng khi khởi động để không bị nháy giao diện).
-  restoreSession() {
-    const accountId = readJson(store('localStorage'), SESSION_KEY, null) || readJson(store('sessionStorage'), SESSION_KEY, null);
-    if (!accountId) return null;
-    const account = loadAccounts().find((a) => a.id === accountId);
-    return account ? toView(account) : null;
+  async restoreSessionAsync() {
+    try {
+      const data = await refreshAuthSession();
+      if (!data?.accessToken || data?.user?.kind !== 'customer') {
+        clearAccessToken();
+        return null;
+      }
+      return await fetchCustomerMe(data.user);
+    } catch {
+      clearAccessToken();
+      return null;
+    }
   },
 
   async register(values) {
-    await delay(300);
     const errors = validateRegister(values);
     if (Object.keys(errors).length) throw Object.assign(new Error('Thông tin chưa hợp lệ'), { fields: errors });
 
-    const accounts = await ensureDemo();
-    const email = normEmail(values.email);
-    if (accounts.some((a) => a.email === email)) {
-      throw Object.assign(new Error('Email này đã được đăng ký. Hãy đăng nhập hoặc dùng email khác.'), { fields: { email: 'Email đã được đăng ký' } });
-    }
-
-    // Luôn tạo bản ghi khách mới để không ai có thể "nhận" lịch sử đặt phòng của khách khác chỉ bằng email.
-    const customer = await customerService.create({
-      fullName: values.fullName.trim(),
+    const { data } = await api.post('/auth/register', {
+      email: normEmail(values.email),
+      password: values.password,
+      displayName: values.fullName.trim(),
       phone: values.phone.replace(/[\s.-]/g, ''),
-      email,
-      idNumber: '', // khách cung cấp CCCD/hộ chiếu khi nhận phòng tại quầy
-      nationality: 'Việt Nam',
-      address: '',
-      source: 'online',
     });
-    const salt = randomSalt();
-    const account = {
-      id: `TK${String(accounts.length + 1).padStart(4, '0')}`,
-      customerId: customer.id,
-      email,
-      salt,
-      passwordHash: await hashPassword(values.password, salt),
-      createdAt: new Date().toISOString(),
-    };
-    saveAccounts([...accounts, account]);
-    persistOnlineData();
-    this.startSession(account.id, true);
-    return toView(account);
+
+    setAccessToken(data.accessToken);
+    return fetchCustomerMe(data.user);
   },
 
-  async login({ email, password, remember }) {
-    await delay(300);
+  async login({ email, password }) {
     const errors = validateLogin({ email, password });
     if (Object.keys(errors).length) throw Object.assign(new Error('Thông tin chưa hợp lệ'), { fields: errors });
-    const accounts = await ensureDemo();
-    const account = accounts.find((a) => a.email === normEmail(email));
-    // Cùng một thông báo cho "sai email" và "sai mật khẩu" để không lộ email nào đã đăng ký.
-    const fail = () => new Error('Email hoặc mật khẩu không đúng');
-    if (!account) throw fail();
-    if ((await hashPassword(password, account.salt)) !== account.passwordHash) throw fail();
-    this.startSession(account.id, Boolean(remember));
-    return toView(account);
-  },
 
-  startSession(accountId, remember) {
-    this.logout();
-    writeJson(store(remember ? 'localStorage' : 'sessionStorage'), SESSION_KEY, accountId);
-  },
-
-  logout() {
-    ['localStorage', 'sessionStorage'].forEach((k) => {
-      try {
-        store(k)?.removeItem(SESSION_KEY);
-      } catch {
-        /* ignore */
-      }
+    const { data } = await api.post('/auth/login', {
+      email: normEmail(email),
+      password,
     });
+
+    if (data?.user?.kind !== 'customer') {
+      setAccessToken(data?.accessToken);
+      await api.post('/auth/logout', undefined, { _skipAuthRefresh: true }).catch(() => {});
+      clearAccessToken();
+      throw new Error('Tài khoản nhân viên vui lòng đăng nhập tại trang quản trị (/admin/login)');
+    }
+
+    setAccessToken(data.accessToken);
+    return fetchCustomerMe(data.user);
   },
 
-  async updateProfile(customerId, values) {
+  async logout() {
+    try {
+      await api.post('/auth/logout', undefined, { _skipAuthRefresh: true });
+    } catch {
+      /* ignore */
+    } finally {
+      clearAccessToken();
+    }
+  },
+
+  async updateProfile(_customerId, values) {
     const errors = {};
     const name = firstError(required(values.fullName, 'Họ tên'), minLength(values.fullName, 2, 'Họ tên'));
     const phone = firstError(required(values.phone, 'Số điện thoại'), isPhone(values.phone));
     if (name) errors.fullName = name;
     if (phone) errors.phone = phone;
     if (Object.keys(errors).length) throw Object.assign(new Error('Thông tin chưa hợp lệ'), { fields: errors });
-    const updated = await customerService.update(customerId, {
+
+    const payload = {
+      displayName: values.fullName.trim(),
       fullName: values.fullName.trim(),
       phone: values.phone.replace(/[\s.-]/g, ''),
-      nationality: values.nationality,
       address: (values.address || '').trim(),
-    });
-    persistOnlineData();
-    return updated;
+    };
+    if (values.nationalityCode) payload.nationalityCode = values.nationalityCode;
+    if (values.governmentId !== undefined) payload.governmentId = values.governmentId.trim();
+
+    const { data } = await api.patch('/me', payload);
+    return mapMeToCustomerSession(data).customer;
   },
 
-  async changePassword(accountId, { current, next, confirm }) {
-    await delay(300);
+  async changePassword(_accountId, { current, next, confirm }) {
     const errors = {};
     if (!current) errors.current = 'Vui lòng nhập mật khẩu hiện tại';
     const issues = passwordIssues(next);
@@ -188,15 +169,17 @@ const customerAuthService = {
     else if (confirm !== next) errors.confirm = 'Mật khẩu nhập lại không khớp';
     if (Object.keys(errors).length) throw Object.assign(new Error('Thông tin chưa hợp lệ'), { fields: errors });
 
-    const accounts = loadAccounts();
-    const account = accounts.find((a) => a.id === accountId);
-    if (!account) throw new Error('Không tìm thấy tài khoản');
-    if ((await hashPassword(current, account.salt)) !== account.passwordHash) {
-      throw Object.assign(new Error('Mật khẩu hiện tại không đúng'), { fields: { current: 'Mật khẩu hiện tại không đúng' } });
-    }
-    const salt = randomSalt();
-    const passwordHash = await hashPassword(next, salt);
-    saveAccounts(accounts.map((a) => (a.id === accountId ? { ...a, salt, passwordHash } : a)));
+    await api.post('/me/password', {
+      currentPassword: current,
+      newPassword: next,
+    });
+  },
+
+  async requestPasswordReset(email) {
+    const { data } = await api.post('/auth/password-reset-requests', {
+      email: normEmail(email),
+    });
+    return data;
   },
 };
 

@@ -1,10 +1,10 @@
 import { Link } from 'react-router-dom';
 import { AlertCircle, CalendarDays, CheckCircle2 } from 'lucide-react';
 import GuestPicker from './GuestPicker.jsx';
+import DateInput from '../../shared/components/DateInput.jsx';
 import { CUSTOMER_ROUTES } from '../routes/paths.js';
 import { addDays, todayStr } from '../../shared/utils/dateUtils.js';
 import { countNights, searchToQuery, validateSearch } from '../utils/bookingSearch.js';
-import { BOOKING_POLICY } from '../data/bookingPolicy.js';
 import { calcPricing } from '../utils/pricing.js';
 import { formatCurrency } from '../../shared/utils/formatters.js';
 
@@ -52,7 +52,14 @@ export default function BookingSummary({ room, search, onChange, idPrefix = 'sum
           ].map(([id, label, value, min, fn]) => (
             <label key={id} htmlFor={id} className="block cursor-pointer px-4 py-3 hover:bg-surface">
               <span className="flex items-center gap-1.5 text-xs font-medium text-muted"><CalendarDays size={13} className="text-accent" /> {label}</span>
-              <input id={id} type="date" value={value} min={min} onChange={(e) => fn(e.target.value)} className="mt-0.5 block w-full bg-transparent text-sm font-semibold text-ink focus:outline-none" />
+              <DateInput
+                id={id}
+                value={value}
+                min={min}
+                onChange={(e) => fn(e.target.value)}
+                showIcon={false}
+                className="mt-0.5 w-full bg-transparent text-sm font-semibold text-ink"
+              />
             </label>
           ))}
         </div>
@@ -76,8 +83,7 @@ export default function BookingSummary({ room, search, onChange, idPrefix = 'sum
       {valid && (
         <dl className="mt-5 space-y-2.5 border-t border-slate-100 pt-5">
           <Row label={`${formatCurrency(price.perNight)} × ${nights} đêm × ${price.rooms} phòng`} value={formatCurrency(price.roomCharge)} />
-          <Row label={`Phí dịch vụ (${Math.round(BOOKING_POLICY.serviceFeeRate * 100)}%)`} value={formatCurrency(price.serviceFee)} />
-          <Row label={`Thuế VAT (${Math.round(BOOKING_POLICY.vatRate * 100)}%)`} value={formatCurrency(price.vat)} />
+          <Row label={`Thuế VAT (${Math.round(price.vatRate * 100)}%)`} value={formatCurrency(price.vat)} />
           <div className="border-t border-slate-100 pt-3">
             <Row strong label="Tổng cộng" value={formatCurrency(price.total)} />
           </div>

@@ -8,6 +8,7 @@ import { Badge } from '../../components/common/StatusBadge.jsx';
 import { DataState } from '../../components/common/StateViews.jsx';
 import CheckInModal from './CheckInModal.jsx';
 import CheckOutModal from './CheckOutModal.jsx';
+import InvoiceDetailModal from '../Invoices/InvoiceDetailModal.jsx';
 import useFetch from '../../../shared/hooks/useFetch.js';
 import { useToast } from '../../../shared/contexts/ToastContext.jsx';
 import { useSettings } from '../../../shared/contexts/SettingsContext.jsx';
@@ -17,16 +18,16 @@ import customerService from '../../../shared/services/customerService.js';
 import serviceCatalogService from '../../services/serviceCatalogService.js';
 import checkInOutService from '../../services/checkInOutService.js';
 import { diffDays, todayStr } from '../../../shared/utils/dateUtils.js';
-import { formatDate } from '../../../shared/utils/formatters.js';
+import { formatCurrency, formatDate } from '../../../shared/utils/formatters.js';
 
 const loadAll = async () => {
-  const [bookings, rooms, customers, services] = await Promise.all([
-    bookingService.getAll(),
-    roomService.getAll(),
+  const [bookings, { rooms, roomTypes }, customers, services] = await Promise.all([
+    bookingService.getAll({ limit: 100 }),
+    roomService.getAllWithTypes(),
     customerService.getAll(),
     serviceCatalogService.getAll(),
   ]);
-  return { bookings, rooms, customers, services };
+  return { bookings, rooms, roomTypes, customers, services };
 };
 
 function DueBadge({ date }) {
@@ -45,32 +46,61 @@ export default function CheckInOut() {
   const [search, setSearch] = useState('');
   const [checkInTarget, setCheckInTarget] = useState(null);
   const [checkOutTarget, setCheckOutTarget] = useState(null);
+  const [issuedInvoice, setIssuedInvoice] = useState(null);
   const [busyRoom, setBusyRoom] = useState(null);
 
-  const today = todayStr();
-  const q = search.trim().toLowerCase();
-  const match = (b) =>
-    !q || b.customerName.toLowerCase().includes(q) || b.id.toLowerCase().includes(q) || b.roomCode.toLowerCase().includes(q);
+  const enriched = useMemo(() => {
+    if (!data) return { bookings: [], cleaning: [] };
+    const roomMap = new Map(data.rooms.map((r) => [r.id, r]));
+    const rtMap = new Map(data.roomTypes.map((rt) => [rt.id, rt]));
+    const custMap = new Map(data.customers.map((c) => [c.id, c]));
 
-  const lists = useMemo(() => {
-    if (!data) return { checkIn: [], checkOut: [], cleaning: [] };
-    return {
-      checkIn: data.bookings.filter((b) => b.status === 'Confirmed').sort((a, b) => a.checkIn.localeCompare(b.checkIn)),
-      checkOut: data.bookings.filter((b) => b.status === 'Checked-in').sort((a, b) => a.checkOut.localeCompare(b.checkOut)),
-      cleaning: data.rooms.filter((r) => r.status === 'Cleaning'),
-    };
+    const bookings = data.bookings.map((b) => {
+      const room = roomMap.get(b.roomId);
+      const rt = rtMap.get(b.roomTypeId);
+      const cust = custMap.get(b.customerId);
+      return {
+        ...b,
+        roomCode: room?.code || b.roomCode || '—',
+        roomTypeName: rt?.name || room?.type || b.roomType || '—',
+        customerName: b.representativeGuest?.fullName || cust?.fullName || b.customerName || '—',
+        phone: b.representativeGuest?.phone || cust?.phone || b.phone || '—',
+      };
+    });
+
+    const cleaning = data.rooms.filter((r) => r.status === 'cleaning' || r.status === 'Cleaning');
+    return { bookings, cleaning };
   }, [data]);
 
-  const customerOf = (b) => data.customers.find((c) => c.id === b.customerId);
+  const lists = useMemo(() => {
+    return {
+      checkIn: enriched.bookings
+        .filter((b) => b.status === 'confirmed' || b.status === 'Confirmed')
+        .sort((a, b) => a.checkIn.localeCompare(b.checkIn)),
+      checkOut: enriched.bookings
+        .filter((b) => b.status === 'checked_in' || b.status === 'Checked-in')
+        .sort((a, b) => a.checkOut.localeCompare(b.checkOut)),
+      cleaning: enriched.cleaning,
+    };
+  }, [enriched]);
 
-  const doCheckIn = async (booking) => {
+  const q = search.trim().toLowerCase();
+  const match = (b) =>
+    !q ||
+    (b.customerName || '').toLowerCase().includes(q) ||
+    (b.referenceCode || '').toLowerCase().includes(q) ||
+    (b.roomCode || '').toLowerCase().includes(q);
+
+  const customerOf = (b) => data?.customers.find((c) => c.id === b.customerId);
+
+  const doCheckIn = async (booking, note) => {
     try {
-      await checkInOutService.checkIn(booking.id);
+      await checkInOutService.checkIn(booking.id, note);
       toast.success(`Đã check-in ${booking.customerName} – phòng ${booking.roomCode}`);
       setCheckInTarget(null);
       refresh();
     } catch (e) {
-      toast.error(e.message);
+      toast.error(e.message || 'Không thể check-in');
       throw e;
     }
   };
@@ -78,11 +108,18 @@ export default function CheckInOut() {
   const doCheckOut = async (booking, payload) => {
     try {
       const { invoice } = await checkInOutService.checkOut(booking.id, payload);
-      toast.success(`Đã check-out phòng ${booking.roomCode}. Hóa đơn ${invoice.id} đã được tạo, phòng chuyển sang dọn dẹp.`);
+      const dueMsg =
+        invoice?.remainingDueAmount > 0
+          ? `Còn phải thu ${formatCurrency(invoice.remainingDueAmount)}.`
+          : 'Hóa đơn đã được thanh toán đủ.';
+      toast.success(`Đã check-out phòng ${booking.roomCode}. Hóa đơn ${invoice?.referenceCode || ''} đã phát hành. ${dueMsg}`);
       setCheckOutTarget(null);
       refresh();
+      if (invoice) {
+        setIssuedInvoice({ ...invoice, customerName: booking.customerName, roomCode: booking.roomCode });
+      }
     } catch (e) {
-      toast.error(e.message);
+      toast.error(e.message || 'Không thể check-out');
       throw e;
     }
   };
@@ -91,10 +128,10 @@ export default function CheckInOut() {
     setBusyRoom(room.id);
     try {
       await checkInOutService.markRoomReady(room.id);
-      toast.success(`Phòng ${room.code} đã sẵn sàng`);
+      toast.success(`Phòng ${room.code} đã dọn xong và sẵn sàng đón khách`);
       await refresh();
     } catch (e) {
-      toast.error(e.message);
+      toast.error(e.message || 'Không thể cập nhật trạng thái phòng');
     } finally {
       setBusyRoom(null);
     }
@@ -109,7 +146,6 @@ export default function CheckInOut() {
   const renderBookingRow = (b, mode) => {
     const customer = data ? customerOf(b) : null;
     const dueDate = mode === 'in' ? b.checkIn : b.checkOut;
-    const notReady = mode === 'in' && b.checkIn > today;
     return (
       <li key={b.id} className="flex flex-col gap-4 p-4 transition-colors hover:bg-sky-50/40 lg:flex-row lg:items-center">
         <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -117,7 +153,7 @@ export default function CheckInOut() {
           <div className="min-w-0">
             <p className="truncate font-semibold text-slate-800">{b.customerName}</p>
             <p className="truncate text-xs text-slate-400">
-              {b.id} · {customer?.phone || b.phone}
+              <span className="font-mono">{b.referenceCode}</span> · {customer?.phone || b.phone}
             </p>
           </div>
         </div>
@@ -127,7 +163,7 @@ export default function CheckInOut() {
             <p className="text-xs text-slate-400">Phòng</p>
             <p className="flex items-center gap-1 font-medium text-slate-700">
               <BedDouble size={14} className="text-slate-400" />
-              {b.roomCode} <span className="text-xs font-normal text-slate-400">({b.roomType})</span>
+              {b.roomCode} <span className="text-xs font-normal text-slate-400">({b.roomTypeName})</span>
             </p>
           </div>
           <div>
@@ -149,22 +185,21 @@ export default function CheckInOut() {
         </div>
 
         <div className="flex items-center gap-2 lg:justify-end">
-          <button type="button" className="btn-icon" title="Xem thông tin" onClick={() => (mode === 'in' ? setCheckInTarget({ booking: b, viewOnly: true }) : setCheckOutTarget(b))}>
+          <button
+            type="button"
+            className="btn-icon"
+            title="Xem thông tin"
+            onClick={() => (mode === 'in' ? setCheckInTarget({ booking: b, viewOnly: true }) : setCheckOutTarget(b))}
+          >
             <Eye size={17} />
           </button>
           {mode === 'in' ? (
-            <button
-              type="button"
-              className="btn-primary"
-              disabled={notReady}
-              title={notReady ? 'Chưa đến ngày nhận phòng' : undefined}
-              onClick={() => setCheckInTarget({ booking: b })}
-            >
+            <button type="button" className="btn-primary" onClick={() => setCheckInTarget({ booking: b })}>
               <LogIn size={16} /> Check-in
             </button>
           ) : (
             <button type="button" className="btn-primary" onClick={() => setCheckOutTarget(b)}>
-              <LogOut size={16} /> Check-out
+              <LogOut size={16} /> Dịch vụ / Check-out
             </button>
           )}
         </div>
@@ -176,7 +211,7 @@ export default function CheckInOut() {
 
   return (
     <div>
-      <PageHeader title="Nhận phòng / Trả phòng" description="Xác nhận check-in, check-out và cập nhật trạng thái phòng.">
+      <PageHeader title="Nhận phòng / Trả phòng" description="Xác nhận check-in, ghi nhận dịch vụ lưu trú, check-out xuất hóa đơn và bàn giao phòng sạch.">
         <span className="flex items-center gap-1.5 rounded-lg bg-white px-3 py-2 text-sm text-slate-500 shadow-card">
           <Clock size={15} className="text-navy-500" />
           Nhận phòng từ {hotel.checkInTime} · Trả phòng trước {hotel.checkOutTime}
@@ -213,7 +248,7 @@ export default function CheckInOut() {
                     </span>
                     <div>
                       <p className="font-semibold text-slate-800">
-                        {room.name} <span className="text-xs font-normal text-slate-400">({room.type})</span>
+                        Phòng {room.code} <span className="text-xs font-normal text-slate-400">({room.type})</span>
                       </p>
                       <p className="text-xs text-slate-400">Tầng {room.floor} · Đang dọn dẹp sau khi khách trả phòng</p>
                     </div>
@@ -241,12 +276,18 @@ export default function CheckInOut() {
           <CheckOutModal
             booking={checkOutTarget}
             customer={checkOutTarget ? customerOf(checkOutTarget) : null}
-            services={data.services.filter((s) => s.active)}
+            services={(data.services || []).filter((s) => s.active || s.isActive)}
             onClose={() => setCheckOutTarget(null)}
             onConfirm={doCheckOut}
           />
         </>
       )}
+
+      <InvoiceDetailModal
+        invoice={issuedInvoice}
+        onClose={() => setIssuedInvoice(null)}
+        onPaid={() => refresh()}
+      />
     </div>
   );
 }

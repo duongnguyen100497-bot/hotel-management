@@ -1,9 +1,8 @@
 import { CalendarDays, Moon, Users } from 'lucide-react';
 import Photo from './Photo.jsx';
-import { BOOKING_POLICY } from '../data/bookingPolicy.js';
 import { countNights } from '../utils/bookingSearch.js';
 import { calcPricing } from '../utils/pricing.js';
-import { formatCurrency, formatDate } from '../../shared/utils/formatters.js';
+import { formatCurrency, formatDate, parseMoney } from '../../shared/utils/formatters.js';
 
 function Line({ label, value, strong }) {
   return (
@@ -14,10 +13,19 @@ function Line({ label, value, strong }) {
   );
 }
 
-// Thẻ tóm tắt đặt phòng + chi tiết giá, dùng ở các bước của quy trình đặt phòng.
-export default function PriceSummary({ room, search }) {
-  const nights = countNights(search.checkIn, search.checkOut);
-  const price = calcPricing({ price: room.price, nights, rooms: search.rooms, promoPercent: room.promoPercent });
+// Thẻ tóm tắt đặt phòng + chi tiết giá (ưu tiên quote thật từ POST /api/v1/availability/quote).
+export default function PriceSummary({ room, search, quote = null }) {
+  const nights = quote?.nights ?? countNights(search.checkIn, search.checkOut);
+  const fallback = calcPricing({ price: room.price, nights, rooms: search.rooms, promoPercent: room.promoPercent });
+  const item = quote?.items?.[0];
+
+  const perNight = item ? parseMoney(item.nightlyRate) : fallback.perNight;
+  const roomCount = item ? item.roomCount : fallback.rooms;
+  const subtotal = quote ? parseMoney(quote.subtotalAmount) : fallback.roomCharge;
+  const vatRatePercent = quote ? Math.round(parseMoney(quote.vatRate) * 100) : Math.round(fallback.vatRate * 100);
+  const vatAmount = quote ? parseMoney(quote.vatAmount) : fallback.vat;
+  const totalAmount = quote ? parseMoney(quote.totalAmount) : fallback.total;
+
   return (
     <aside aria-label="Tóm tắt đặt phòng" className="overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-lift">
       <Photo src={room.images[0]} variant={room.id} alt={`${room.name}${room.images[0] ? '' : ' (ảnh minh họa)'}`} className="aspect-[16/8] w-full" />
@@ -27,16 +35,15 @@ export default function PriceSummary({ room, search }) {
 
         <ul className="mt-4 space-y-2 text-sm text-slate-700">
           <li className="flex items-center gap-2.5"><CalendarDays size={16} className="text-accent" /> {formatDate(search.checkIn)} – {formatDate(search.checkOut)}</li>
-          <li className="flex items-center gap-2.5"><Moon size={16} className="text-accent" /> {nights} đêm, {search.rooms} phòng</li>
+          <li className="flex items-center gap-2.5"><Moon size={16} className="text-accent" /> {nights} đêm, {roomCount} phòng</li>
           <li className="flex items-center gap-2.5"><Users size={16} className="text-accent" /> {search.adults} người lớn{search.children ? `, ${search.children} trẻ em` : ''}</li>
         </ul>
 
         <dl className="mt-5 space-y-2.5 border-t border-slate-100 pt-5">
-          <Line label={`${formatCurrency(price.perNight)} × ${nights} đêm × ${price.rooms} phòng`} value={formatCurrency(price.roomCharge)} />
-          <Line label={`Phí dịch vụ (${Math.round(BOOKING_POLICY.serviceFeeRate * 100)}%)`} value={formatCurrency(price.serviceFee)} />
-          <Line label={`Thuế VAT (${Math.round(BOOKING_POLICY.vatRate * 100)}%)`} value={formatCurrency(price.vat)} />
+          <Line label={`${formatCurrency(perNight)} × ${nights} đêm × ${roomCount} phòng`} value={formatCurrency(subtotal)} />
+          <Line label={`Thuế VAT (${vatRatePercent}%)`} value={formatCurrency(vatAmount)} />
           <div className="border-t border-slate-100 pt-3">
-            <Line strong label="Tổng thanh toán" value={formatCurrency(price.total)} />
+            <Line strong label="Tổng thanh toán" value={formatCurrency(totalAmount)} />
           </div>
         </dl>
       </div>

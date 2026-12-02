@@ -6,12 +6,15 @@ import MainLayout from '../components/layout/MainLayout.jsx';
 import { LoadingState } from '../components/common/StateViews.jsx';
 
 const Login = lazy(() => import('../pages/Login/index.jsx'));
+const ActivateAccount = lazy(() => import('../pages/ActivateAccount/index.jsx'));
+const ResetPassword = lazy(() => import('../pages/ResetPassword/index.jsx'));
 const Dashboard = lazy(() => import('../pages/Dashboard/index.jsx'));
 const Rooms = lazy(() => import('../pages/Rooms/index.jsx'));
 const Bookings = lazy(() => import('../pages/Bookings/index.jsx'));
 const Customers = lazy(() => import('../pages/Customers/index.jsx'));
 const CheckInOut = lazy(() => import('../pages/CheckInOut/index.jsx'));
 const Services = lazy(() => import('../pages/Services/index.jsx'));
+const Promotions = lazy(() => import('../pages/Promotions/index.jsx'));
 const Invoices = lazy(() => import('../pages/Invoices/index.jsx'));
 const Reports = lazy(() => import('../pages/Reports/index.jsx'));
 const Employees = lazy(() => import('../pages/Employees/index.jsx'));
@@ -25,6 +28,8 @@ export default function AdminRoutes() {
     <Suspense fallback={<LoadingState />}>
       <Routes>
         <Route path={ROUTES.LOGIN} element={<Login />} />
+        <Route path={ROUTES.ACTIVATE} element={<ActivateAccount />} />
+        <Route path={ROUTES.RESET_PASSWORD} element={<ResetPassword />} />
 
         <Route element={<RequireAuth />}>
           <Route element={<MainLayout />}>
@@ -35,6 +40,7 @@ export default function AdminRoutes() {
             <Route path={ROUTES.CUSTOMERS} element={guarded('customers', <Customers />)} />
             <Route path={ROUTES.CHECK_IN_OUT} element={guarded('checkInOut', <CheckInOut />)} />
             <Route path={ROUTES.SERVICES} element={guarded('services', <Services />)} />
+            <Route path={ROUTES.PROMOTIONS} element={guarded('promotions', <Promotions />)} />
             <Route path={ROUTES.INVOICES} element={guarded('invoices', <Invoices />)} />
             <Route path={ROUTES.REPORTS} element={guarded('reports', <Reports />)} />
             <Route path={ROUTES.EMPLOYEES} element={guarded('employees', <Employees />)} />

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { History, Pencil, Plus, Trash2, Users } from 'lucide-react';
+import { Archive, History, Pencil, Plus, Users } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader.jsx';
 import SearchInput from '../../components/common/SearchInput.jsx';
 import DataTable from '../../components/common/DataTable.jsx';
@@ -13,7 +13,7 @@ import useFetch from '../../../shared/hooks/useFetch.js';
 import { useToast } from '../../../shared/contexts/ToastContext.jsx';
 import customerService from '../../../shared/services/customerService.js';
 import bookingService from '../../../shared/services/bookingService.js';
-import { NATIONALITIES } from '../../../shared/utils/constants.js';
+import { NATIONALITY_OPTIONS, nationalityLabel } from '../../../shared/utils/constants.js';
 
 export default function Customers() {
   const toast = useToast();
@@ -21,16 +21,16 @@ export default function Customers() {
   const bookingsQuery = useFetch(bookingService.getAll);
 
   const [search, setSearch] = useState('');
-  const [nationality, setNationality] = useState('');
+  const [nationalityCode, setNationalityCode] = useState('');
   const [formState, setFormState] = useState({ open: false, customer: null });
   const [detail, setDetail] = useState(null);
-  const [deleteTarget, setDeleteTarget] = useState(null);
-  const [deleting, setDeleting] = useState(false);
+  const [archiveTarget, setArchiveTarget] = useState(null);
+  const [archiving, setArchiving] = useState(false);
 
   const stayCount = useMemo(() => {
     const map = {};
     (bookingsQuery.data || [])
-      .filter((b) => b.status === 'Checked-in' || b.status === 'Checked-out')
+      .filter((b) => ['Checked-in', 'Checked-out', 'checked_in', 'checked_out'].includes(b.status))
       .forEach((b) => {
         map[b.customerId] = (map[b.customerId] || 0) + 1;
       });
@@ -39,19 +39,22 @@ export default function Customers() {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return items.filter(
-      (c) =>
-        (!q ||
-          c.fullName.toLowerCase().includes(q) ||
-          c.id.toLowerCase().includes(q) ||
-          c.phone.includes(q) ||
-          c.email.toLowerCase().includes(q) ||
-          c.idNumber.toLowerCase().includes(q)) &&
-        (!nationality || c.nationality === nationality),
-    );
-  }, [items, search, nationality]);
+    return items.filter((c) => {
+      const govId = (c.governmentId || c.idNumber || '').toLowerCase();
+      const nat = c.nationalityCode || c.nationality || '';
+      const matchSearch =
+        !q ||
+        (c.fullName || '').toLowerCase().includes(q) ||
+        (c.id || '').toLowerCase().includes(q) ||
+        (c.phone || '').includes(q) ||
+        (c.email || '').toLowerCase().includes(q) ||
+        govId.includes(q);
+      const matchNat = !nationalityCode || nat === nationalityCode;
+      return matchSearch && matchNat;
+    });
+  }, [items, search, nationalityCode]);
 
-  const hasFilter = search || nationality;
+  const hasFilter = search || nationalityCode;
   const openEdit = (customer) => {
     setDetail(null);
     setFormState({ open: true, customer });
@@ -64,8 +67,8 @@ export default function Customers() {
         await update(formState.customer.id, payload);
         toast.success(`Đã cập nhật khách hàng ${payload.fullName}`);
       } else {
-        const created = await create(payload);
-        toast.success(`Đã thêm khách hàng ${created.id}`);
+        await create(payload);
+        toast.success(`Đã thêm khách hàng ${payload.fullName}`);
       }
       closeForm();
     } catch (e) {
@@ -73,26 +76,25 @@ export default function Customers() {
     }
   };
 
-  const askDelete = (customer) => {
+  const askArchive = (customer) => {
     setDetail(null);
-    setDeleteTarget(customer);
+    setArchiveTarget(customer);
   };
 
-  const confirmDelete = async () => {
-    setDeleting(true);
+  const confirmArchive = async () => {
+    setArchiving(true);
     try {
-      await remove(deleteTarget.id);
-      toast.success(`Đã xóa khách hàng ${deleteTarget.fullName}`);
+      await remove(archiveTarget.id);
+      toast.success(`Đã lưu trữ khách hàng ${archiveTarget.fullName}`);
     } catch (e) {
       toast.error(e.message);
     } finally {
-      setDeleting(false);
-      setDeleteTarget(null);
+      setArchiving(false);
+      setArchiveTarget(null);
     }
   };
 
   const columns = [
-    { key: 'id', header: 'Mã KH', render: (c) => <span className="font-semibold text-navy-800">{c.id}</span> },
     {
       key: 'fullName',
       header: 'Họ và tên',
@@ -101,18 +103,38 @@ export default function Customers() {
           <Avatar name={c.fullName} size={32} />
           <div>
             <p className="font-medium text-slate-800">{c.fullName}</p>
-            <p className="text-xs text-slate-400">{c.email}</p>
+            <p className="text-xs text-slate-400">{c.email || 'Chưa có email'}</p>
           </div>
         </div>
       ),
     },
     { key: 'phone', header: 'Số điện thoại', hideBelow: 'sm' },
-    { key: 'idNumber', header: 'CCCD / Hộ chiếu', hideBelow: 'lg' },
-    { key: 'nationality', header: 'Quốc tịch', hideBelow: 'md' },
+    {
+      key: 'governmentId',
+      header: 'CCCD / Hộ chiếu',
+      hideBelow: 'lg',
+      render: (c) => c.governmentId || c.idNumber || <span className="text-slate-300">—</span>,
+    },
+    {
+      key: 'nationalityCode',
+      header: 'Quốc tịch',
+      hideBelow: 'md',
+      render: (c) => nationalityLabel(c.nationalityCode || c.nationality),
+    },
+    {
+      key: 'source',
+      header: 'Nguồn',
+      hideBelow: 'md',
+      render: (c) => (
+        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+          {c.source === 'online' ? 'Trực tuyến' : 'Tại quầy'}
+        </span>
+      ),
+    },
     {
       key: 'stays',
       header: 'Lượt lưu trú',
-      hideBelow: 'md',
+      hideBelow: 'lg',
       render: (c) => (bookingsQuery.data ? `${stayCount[c.id] || 0} lượt` : '…'),
     },
     {
@@ -121,14 +143,19 @@ export default function Customers() {
       className: 'text-right',
       render: (c) => (
         <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-          <button type="button" className="btn-icon" title="Lịch sử đặt phòng" onClick={() => setDetail(c)}>
+          <button type="button" className="btn-icon" title="Chi tiết & Lịch sử" onClick={() => setDetail(c)}>
             <History size={16} />
           </button>
           <button type="button" className="btn-icon" title="Chỉnh sửa" onClick={() => openEdit(c)}>
             <Pencil size={16} />
           </button>
-          <button type="button" className="btn-icon hover:!bg-red-50 hover:!text-red-600" title="Xóa" onClick={() => askDelete(c)}>
-            <Trash2 size={16} />
+          <button
+            type="button"
+            className="btn-icon hover:!bg-red-50 hover:!text-red-600"
+            title="Lưu trữ khách hàng"
+            onClick={() => askArchive(c)}
+          >
+            <Archive size={16} />
           </button>
         </div>
       ),
@@ -145,12 +172,17 @@ export default function Customers() {
 
       <div className="card overflow-hidden">
         <div className="grid grid-cols-1 gap-3 border-b border-slate-100 p-4 sm:grid-cols-3">
-          <SearchInput value={search} onChange={setSearch} placeholder="Tìm tên, mã, SĐT, email, CCCD..." className="sm:col-span-2" />
-          <select className="input" value={nationality} onChange={(e) => setNationality(e.target.value)} aria-label="Lọc theo quốc tịch">
+          <SearchInput value={search} onChange={setSearch} placeholder="Tìm tên, SĐT, email, CCCD..." className="sm:col-span-2" />
+          <select
+            className="input"
+            value={nationalityCode}
+            onChange={(e) => setNationalityCode(e.target.value)}
+            aria-label="Lọc theo quốc tịch"
+          >
             <option value="">Tất cả quốc tịch</option>
-            {NATIONALITIES.map((n) => (
-              <option key={n} value={n}>
-                {n}
+            {NATIONALITY_OPTIONS.map((n) => (
+              <option key={n.value} value={n.value}>
+                {n.label}
               </option>
             ))}
           </select>
@@ -171,7 +203,7 @@ export default function Customers() {
                 className="btn-secondary"
                 onClick={() => {
                   setSearch('');
-                  setNationality('');
+                  setNationalityCode('');
                 }}
               >
                 Xóa bộ lọc
@@ -184,20 +216,20 @@ export default function Customers() {
       </div>
 
       <CustomerForm open={formState.open} customer={formState.customer} onClose={closeForm} onSubmit={handleSubmit} />
-      <CustomerDetailModal customer={detail} onClose={() => setDetail(null)} onEdit={openEdit} onDelete={askDelete} />
+      <CustomerDetailModal customer={detail} onClose={() => setDetail(null)} onEdit={openEdit} onDelete={askArchive} />
       <ConfirmDialog
-        open={Boolean(deleteTarget)}
+        open={Boolean(archiveTarget)}
         danger
-        loading={deleting}
-        title="Xóa khách hàng"
+        loading={archiving}
+        title="Lưu trữ khách hàng"
         message={
           <>
-            Xóa khách hàng <b>{deleteTarget?.fullName}</b>? Hành động này không thể hoàn tác.
+            Lưu trữ hồ sơ khách hàng <b>{archiveTarget?.fullName}</b>? Chỉ có thể lưu trữ khi khách không còn đặt phòng đang hoạt động.
           </>
         }
-        confirmText="Xóa khách hàng"
-        onConfirm={confirmDelete}
-        onCancel={() => setDeleteTarget(null)}
+        confirmText="Lưu trữ"
+        onConfirm={confirmArchive}
+        onCancel={() => setArchiveTarget(null)}
       />
     </div>
   );

@@ -1,3 +1,5 @@
+import DateInput from '../../../shared/components/DateInput.jsx';
+
 export function Field({ label, error, required, hint, className = '', children }) {
   return (
     <div className={className}>
@@ -17,10 +19,15 @@ export function Field({ label, error, required, hint, className = '', children }
   );
 }
 
-export function Input({ label, error, required, hint, className = '', ...rest }) {
+export function Input({ label, error, required, hint, className = '', type, ...rest }) {
+  const inputCls = `input ${error ? 'input-error' : ''}`;
   return (
     <Field label={label} error={error} required={required} hint={hint} className={className}>
-      <input className={`input ${error ? 'input-error' : ''}`} {...rest} />
+      {type === 'date' ? (
+        <DateInput className={inputCls} {...rest} />
+      ) : (
+        <input type={type} className={inputCls} {...rest} />
+      )}
     </Field>
   );
 }

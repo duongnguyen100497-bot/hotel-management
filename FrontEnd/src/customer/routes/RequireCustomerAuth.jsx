@@ -2,11 +2,13 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useCustomerAuth } from '../contexts/CustomerAuthContext.jsx';
 import { CUSTOMER_ROUTES } from './paths.js';
 import { isAdminPath } from '../../shared/appModes.js';
+import AppLoading from '../../shared/AppLoading.jsx';
 
 // Chặn khách chưa đăng nhập khỏi các trang tài khoản / đặt phòng. Chuyển sang đăng nhập và quay lại sau đó.
 export default function RequireCustomerAuth() {
-  const { isAuthenticated } = useCustomerAuth();
+  const { isAuthenticated, initializing } = useCustomerAuth();
   const location = useLocation();
+  if (initializing) return <AppLoading />;
   if (!isAuthenticated) {
     return <Navigate to={CUSTOMER_ROUTES.LOGIN} replace state={{ from: `${location.pathname}${location.search}` }} />;
   }

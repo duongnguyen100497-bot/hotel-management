@@ -15,10 +15,11 @@ type ErrorEnvelope struct {
 
 // ErrorBody holds the serialized error details.
 type ErrorBody struct {
-	Code      string                `json:"code"`
-	Message   string                `json:"message"`
-	Fields    []apperror.FieldError `json:"fields,omitempty"`
-	RequestID string                `json:"requestId,omitempty"`
+	Code       string                `json:"code"`
+	Message    string                `json:"message"`
+	Fields     []apperror.FieldError `json:"fields,omitempty"`
+	Violations []apperror.Violation  `json:"violations,omitempty"`
+	RequestID  string                `json:"requestId,omitempty"`
 }
 
 // StatusFromError maps domain/application errors to HTTP status codes and safe client payloads.
@@ -30,9 +31,10 @@ func StatusFromError(err error) (int, ErrorBody) {
 			msg = "internal server error"
 		}
 		return status, ErrorBody{
-			Code:    appErr.Code,
-			Message: msg,
-			Fields:  appErr.Fields,
+			Code:       appErr.Code,
+			Message:    msg,
+			Fields:     appErr.Fields,
+			Violations: appErr.Violations,
 		}
 	}
 	return http.StatusInternalServerError, ErrorBody{
@@ -43,17 +45,28 @@ func StatusFromError(err error) (int, ErrorBody) {
 
 func statusFromCode(code string) int {
 	switch code {
-	case apperror.CodeValidationFailed:
+	case apperror.CodeValidationFailed,
+		apperror.CodePromotionInvalidForContext,
+		apperror.CodePromotionPaymentSourceNotAllowed:
 		return http.StatusUnprocessableEntity
 	case apperror.CodeUnauthenticated:
 		return http.StatusUnauthorized
 	case apperror.CodeForbidden:
 		return http.StatusForbidden
-	case apperror.CodeNotFound:
+	case apperror.CodeNotFound,
+		apperror.CodePromotionNotFound:
 		return http.StatusNotFound
 	case apperror.CodeMethodNotAllowed:
 		return http.StatusMethodNotAllowed
-	case apperror.CodeConflict, apperror.CodeVersionConflict:
+	case apperror.CodeConflict,
+		apperror.CodeVersionConflict,
+		apperror.CodeInsufficientWalletBalance,
+		apperror.CodeRefundExceedsSettled,
+		apperror.CodePromotionExpired,
+		apperror.CodePromotionExhausted,
+		apperror.CodePromotionCustomerLimit,
+		apperror.CodePromotionScopeConflict,
+		apperror.CodePaymentNotRequired:
 		return http.StatusConflict
 	case apperror.CodePayloadTooLarge:
 		return http.StatusRequestEntityTooLarge

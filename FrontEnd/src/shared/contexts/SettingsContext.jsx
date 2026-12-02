@@ -1,35 +1,90 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
-import { defaultHotelInfo } from '../services/mockData.js';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import api from '../services/api.js';
 
 const SettingsContext = createContext(null);
-const KEY = 'hms_hotel';
 
-const readHotel = () => {
-  try {
-    const raw = localStorage.getItem(KEY);
-    return raw ? { ...defaultHotelInfo, ...JSON.parse(raw) } : defaultHotelInfo;
-  } catch {
-    return defaultHotelInfo;
-  }
+const DEFAULT_BACKEND_HOTEL = {
+  name: 'Grand Navy Hotel',
+  address: '123 Đường Trần Phú, Quận 1, TP. Hồ Chí Minh',
+  phone: '028 3822 1234',
+  email: 'contact@grandnavy.vn',
+  timezone: 'Asia/Ho_Chi_Minh',
+  currency: 'VND',
+  checkInTime: '14:00',
+  checkOutTime: '12:00',
+  individualHoldTtlMinutes: 15,
+  groupHoldTtlMinutes: 30,
+  freeCancelHours: 24,
+  depositMultiplier: 1,
+  logoMediaId: null,
+  logoUrl: '',
+  logo: null,
+  version: 1,
 };
 
-// Thông tin khách sạn dùng chung (Sidebar, Login, hóa đơn...).
-export function SettingsProvider({ children }) {
-  const [hotel, setHotel] = useState(readHotel);
+function normalizeHotel(raw) {
+  if (!raw) return DEFAULT_BACKEND_HOTEL;
+  return {
+    ...DEFAULT_BACKEND_HOTEL,
+    ...raw,
+    checkInTime: (raw.checkInTime || '14:00').slice(0, 5),
+    checkOutTime: (raw.checkOutTime || '12:00').slice(0, 5),
+    logo: raw.logoUrl || null,
+  };
+}
 
-  const updateHotel = useCallback((patch) => {
-    setHotel((prev) => {
-      const next = { ...prev, ...patch };
-      try {
-        localStorage.setItem(KEY, JSON.stringify(next));
-      } catch {
-        /* bỏ qua nếu hết dung lượng lưu trữ */
-      }
-      return next;
-    });
+// Thông tin khách sạn dùng chung (Sidebar, Login, Customer Header/Footer, hóa đơn...).
+export function SettingsProvider({ children }) {
+  const [hotel, setHotel] = useState(DEFAULT_BACKEND_HOTEL);
+  const [loading, setLoading] = useState(true);
+
+  const reloadHotel = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data } = await api.get('/hotel/settings');
+      const normalized = normalizeHotel(data?.data || data);
+      setHotel(normalized);
+      return normalized;
+    } catch {
+      return DEFAULT_BACKEND_HOTEL;
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const value = useMemo(() => ({ hotel, updateHotel }), [hotel, updateHotel]);
+  useEffect(() => {
+    reloadHotel();
+  }, [reloadHotel]);
+
+  const updateHotel = useCallback(async (patch) => {
+
+    const body = {
+      name: patch.name.trim(),
+      address: patch.address.trim(),
+      phone: patch.phone.trim(),
+      email: patch.email.trim(),
+      timezone: (patch.timezone || 'Asia/Ho_Chi_Minh').trim(),
+      currency: (patch.currency || 'VND').trim(),
+      checkInTime: patch.checkInTime,
+      checkOutTime: patch.checkOutTime,
+      individualHoldTtlMinutes: Number(patch.individualHoldTtlMinutes),
+      groupHoldTtlMinutes: Number(patch.groupHoldTtlMinutes),
+      freeCancelHours: Number(patch.freeCancelHours),
+      depositMultiplier: Math.max(1, Math.round(Number(patch.depositMultiplier || 1))),
+    };
+    if (patch.logoMediaId) body.logoMediaId = patch.logoMediaId;
+    if (patch.version !== undefined) body.version = patch.version;
+
+    const { data } = await api.put('/hotel/settings', body);
+    const normalized = normalizeHotel(data?.data || data);
+    setHotel(normalized);
+    return normalized;
+  }, []);
+
+  const value = useMemo(
+    () => ({ hotel, loading, reloadHotel, updateHotel }),
+    [hotel, loading, reloadHotel, updateHotel],
+  );
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
 }
 

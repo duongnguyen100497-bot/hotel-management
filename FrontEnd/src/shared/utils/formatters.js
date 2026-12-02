@@ -1,24 +1,42 @@
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const toDate = (v) => (typeof v === 'string' && DATE_ONLY.test(v) ? new Date(`${v}T00:00:00`) : new Date(v));
 
+export const parseMoney = (value) => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'string') {
+    const parsed = Number(value.trim());
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+};
+
 export const formatCurrency = (value) =>
   new Intl.NumberFormat('vi-VN', {
     style: 'currency',
     currency: 'VND',
     maximumFractionDigits: 0,
-  }).format(value ?? 0);
+  }).format(parseMoney(value));
 
-export const formatNumber = (value) => new Intl.NumberFormat('vi-VN').format(value ?? 0);
+export const formatMoney = formatCurrency;
+
+export const formatNumber = (value) => new Intl.NumberFormat('vi-VN').format(parseMoney(value));
 
 export const formatCompactVnd = (value = 0) => {
-  if (value >= 1e9) return `${(value / 1e9).toFixed(1)} tỷ`;
-  if (value >= 1e6) return `${Math.round(value / 1e6)} tr`;
-  return formatNumber(value);
+  const num = parseMoney(value);
+  if (num >= 1e9) return `${(num / 1e9).toFixed(1)} tỷ`;
+  if (num >= 1e6) return `${Math.round(num / 1e6)} tr`;
+  return formatNumber(num);
 };
 
 export const formatDate = (value) => {
   if (!value) return '';
-  return new Intl.DateTimeFormat('vi-VN').format(toDate(value));
+  const d = toDate(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(d);
 };
 
 export const formatTime = (value) => {
