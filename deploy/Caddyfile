@@ -1,0 +1,47 @@
+# SITE_ADDRESS is loaded from .env on the VPS:
+# - With a domain (recommended, auto-HTTPS via Let's Encrypt): SITE_ADDRESS=hotel.yourdomain.com
+# - Without a domain yet (HTTP only by IP):                    SITE_ADDRESS=:80
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# Backend REST API & health probes
+	@backend {
+		path /api/* /healthz /readyz
+	}
+	handle @backend {
+		reverse_proxy api:8080
+	}
+
+	# MinIO object storage (public image downloads + browser presigned PUT uploads)
+	# Host header is preserved automatically by Caddy so S3 SigV4 signatures remain valid.
+	@minio {
+		path /hotel-media/* /minio/health/live
+	}
+	handle @minio {
+		reverse_proxy minio:9000
+	}
+
+	# Static assets built by Vite (hashed filenames -> cache 1 year)
+	@assets {
+		path /assets/*
+	}
+	handle @assets {
+		root * /srv/frontend
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# React SPA fallback
+	handle {
+		root * /srv/frontend
+		try_files {path} /index.html
+		file_server
+	}
+}
