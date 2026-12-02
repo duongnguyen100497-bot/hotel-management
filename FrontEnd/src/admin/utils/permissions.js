@@ -7,6 +7,7 @@ export const MODULES = [
   { key: 'customers', label: 'Khách hàng', path: ROUTES.CUSTOMERS },
   { key: 'checkInOut', label: 'Nhận / Trả phòng', path: ROUTES.CHECK_IN_OUT },
   { key: 'services', label: 'Dịch vụ', path: ROUTES.SERVICES },
+  { key: 'promotions', label: 'Mã giảm giá', path: ROUTES.PROMOTIONS },
   { key: 'invoices', label: 'Hóa đơn', path: ROUTES.INVOICES },
   { key: 'reports', label: 'Báo cáo', path: ROUTES.REPORTS },
   { key: 'employees', label: 'Nhân viên', path: ROUTES.EMPLOYEES },

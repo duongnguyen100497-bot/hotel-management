@@ -11,6 +11,8 @@ import (
 	"github.com/shopspring/decimal"
 	auditapp "github.com/trandinh0506/hotel-management/backend/internal/modules/audit/application"
 	bookingapp "github.com/trandinh0506/hotel-management/backend/internal/modules/booking/application"
+	pricingapp "github.com/trandinh0506/hotel-management/backend/internal/modules/pricing/application"
+	promotionapp "github.com/trandinh0506/hotel-management/backend/internal/modules/promotion/application"
 	propertyapp "github.com/trandinh0506/hotel-management/backend/internal/modules/property/application"
 	"github.com/trandinh0506/hotel-management/backend/internal/modules/stayops/domain"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/apperror"
@@ -18,10 +20,131 @@ import (
 	platformhttp "github.com/trandinh0506/hotel-management/backend/internal/platform/http"
 )
 
-// CheckOutParams defines inputs for POST /api/v1/bookings/{id}/check-out.
+// CheckOutParams defines inputs for POST /api/v1/bookings/{id}/check-out (or /stays/{stayId}/checkout).
 type CheckOutParams struct {
-	BookingID uuid.UUID
-	Note      string
+	BookingID            uuid.UUID
+	Note                 string
+	ServicePromotionCode string
+}
+
+// CheckoutPromotionLinePreview shows the per-service-line breakdown after applying a SERVICE promotion.
+type CheckoutPromotionLinePreview struct {
+	ServiceConsumptionID uuid.UUID       `json:"serviceConsumptionId"`
+	ServiceName          string          `json:"serviceName"`
+	OriginalSubtotal     decimal.Decimal `json:"originalSubtotal"`
+	DiscountAmount       decimal.Decimal `json:"discountAmount"`
+	SubtotalAfter        decimal.Decimal `json:"subtotalAfter"`
+	VatAfter             decimal.Decimal `json:"vatAfter"`
+	LineTotalAfter       decimal.Decimal `json:"lineTotalAfter"`
+}
+
+// CheckoutPromotionPreviewResult is returned by POST /api/v1/stays/{stayId}/checkout/preview-promotion.
+type CheckoutPromotionPreviewResult struct {
+	Code                    string                         `json:"code"`
+	OriginalServiceSubtotal decimal.Decimal                `json:"originalServiceSubtotal"`
+	ServiceDiscountAmount   decimal.Decimal                `json:"serviceDiscountAmount"`
+	ServiceSubtotalAfter    decimal.Decimal                `json:"serviceSubtotalAfter"`
+	ServiceVatAfter         decimal.Decimal                `json:"serviceVatAfter"`
+	ServiceTotalAfter       decimal.Decimal                `json:"serviceTotalAfter"`
+	Lines                   []CheckoutPromotionLinePreview `json:"lines"`
+}
+
+// PreviewCheckoutPromotion evaluates a SERVICE promotion code for a stay's service charges without persisting anything.
+func (s *Service) PreviewCheckoutPromotion(ctx context.Context, actor auth.Principal, stayID uuid.UUID, code string) (CheckoutPromotionPreviewResult, error) {
+	if actor.Kind != "staff" && actor.Kind != "admin" {
+		return CheckoutPromotionPreviewResult{}, apperror.Forbidden("only staff with stay.check_out permission can preview checkout promotions")
+	}
+	if s.authz != nil {
+		if err := s.authz.Authorize(ctx, actor, "stay.check_out"); err != nil {
+			return CheckoutPromotionPreviewResult{}, err
+		}
+	}
+	if s.promotions == nil {
+		return CheckoutPromotionPreviewResult{}, apperror.ServiceUnavailable("promotion service is not configured")
+	}
+	stay, err := s.repo.GetStayByID(ctx, stayID)
+	if err != nil {
+		return CheckoutPromotionPreviewResult{}, err
+	}
+	b, err := s.bookings.GetBookingByID(ctx, stay.BookingID)
+	if err != nil {
+		return CheckoutPromotionPreviewResult{}, err
+	}
+	consumptions, err := s.repo.ListStayServiceConsumptionsByStayID(ctx, stay.ID)
+	if err != nil {
+		return CheckoutPromotionPreviewResult{}, err
+	}
+	inputs := make([]promotionapp.ServiceLineInput, len(consumptions))
+	for i, c := range consumptions {
+		inputs[i] = promotionapp.ServiceLineInput{
+			ServiceConsumptionID: c.ID,
+			ServiceName:          c.ServiceNameSnapshot,
+			Subtotal:             c.SubtotalAmount,
+			VatRate:              c.VatRateSnapshot,
+		}
+	}
+	preview, err := s.promotions.PreviewServicePromotion(ctx, code, b.CustomerID, inputs)
+	if err != nil {
+		return CheckoutPromotionPreviewResult{}, err
+	}
+
+	currency := strings.TrimSpace(b.Currency)
+	if currency == "" {
+		currency = "VND"
+	}
+	linePreviews := make([]CheckoutPromotionLinePreview, len(consumptions))
+	subAfter := decimal.Zero
+	vatAfter := decimal.Zero
+	totAfter := decimal.Zero
+	for i, c := range consumptions {
+		disc := preview.LineDiscounts[i]
+		afterSub := c.SubtotalAmount.Sub(disc)
+		if afterSub.IsNegative() {
+			afterSub = decimal.Zero
+		}
+		snap, err := s.pricing.CalculateWithRate(afterSub, &pricingapp.VATRate{
+			ID:   c.VatRateID,
+			Rate: c.VatRateSnapshot,
+		}, currency)
+		if err != nil {
+			return CheckoutPromotionPreviewResult{}, err
+		}
+		linePreviews[i] = CheckoutPromotionLinePreview{
+			ServiceConsumptionID: c.ID,
+			ServiceName:          c.ServiceNameSnapshot,
+			OriginalSubtotal:     c.SubtotalAmount,
+			DiscountAmount:       disc,
+			SubtotalAfter:        snap.Subtotal,
+			VatAfter:             snap.VatAmount,
+			LineTotalAfter:       snap.TotalAmount,
+		}
+		subAfter = subAfter.Add(snap.Subtotal)
+		vatAfter = vatAfter.Add(snap.VatAmount)
+		totAfter = totAfter.Add(snap.TotalAmount)
+	}
+
+	return CheckoutPromotionPreviewResult{
+		Code:                    preview.Promotion.Code,
+		OriginalServiceSubtotal: preview.OriginalSubtotal,
+		ServiceDiscountAmount:   preview.TotalDiscount,
+		ServiceSubtotalAfter:    subAfter,
+		ServiceVatAfter:         vatAfter,
+		ServiceTotalAfter:       totAfter,
+		Lines:                   linePreviews,
+	}, nil
+}
+
+// CheckOutByStayID resolves stayID -> bookingID and executes CheckOut.
+func (s *Service) CheckOutByStayID(ctx context.Context, actor auth.Principal, stayID uuid.UUID, note, servicePromotionCode string) (CheckOutResult, error) {
+	stay, err := s.repo.GetStayByID(ctx, stayID)
+	if err != nil {
+		return CheckOutResult{}, err
+	}
+	return s.CheckOut(ctx, actor, CheckOutParams{
+		BookingID:            stay.BookingID,
+		Note:                 note,
+		ServicePromotionCode: servicePromotionCode,
+	})
 }
 
 // CheckOutResult bundles the closed stay, updated booking, cleaning room, and immutable invoice + lines.
@@ -100,6 +223,11 @@ func (s *Service) CheckOut(ctx context.Context, actor auth.Principal, params Che
 			nights = 1
 		}
 
+		currency := strings.TrimSpace(updatedBooking.Currency)
+		if currency == "" {
+			currency = "VND"
+		}
+
 		linesToInsert := make([]domain.InvoiceLine, 0, 1+len(consumptions))
 		roomLine := domain.InvoiceLine{
 			ID:             s.ids.NewUUID(),
@@ -111,10 +239,39 @@ func (s *Service) CheckOut(ctx context.Context, actor auth.Principal, params Che
 			UnitPrice:      updatedBooking.NightlyRateSnapshot,
 			VatRate:        updatedBooking.VatRateSnapshot,
 			SubtotalAmount: updatedBooking.SubtotalAmount,
+			DiscountAmount: updatedBooking.DiscountAmount,
 			VatAmount:      updatedBooking.VatAmount,
 			LineTotal:      updatedBooking.TotalAmount,
 		}
 		linesToInsert = append(linesToInsert, roomLine)
+
+		// Optional SERVICE promotion code evaluated across all service_charge lines.
+		promoCode := strings.TrimSpace(params.ServicePromotionCode)
+		var (
+			svcInputs        []promotionapp.ServiceLineInput
+			svcLineDiscounts []decimal.Decimal
+			svcTotalDiscount = decimal.Zero
+		)
+		if promoCode != "" {
+			if s.promotions == nil {
+				return apperror.ServiceUnavailable("promotion service is not configured")
+			}
+			svcInputs = make([]promotionapp.ServiceLineInput, len(consumptions))
+			for idx, c := range consumptions {
+				svcInputs[idx] = promotionapp.ServiceLineInput{
+					ServiceConsumptionID: c.ID,
+					ServiceName:          c.ServiceNameSnapshot,
+					Subtotal:             c.SubtotalAmount,
+					VatRate:              c.VatRateSnapshot,
+				}
+			}
+			preview, err := s.promotions.PreviewServicePromotion(txCtx, promoCode, updatedBooking.CustomerID, svcInputs)
+			if err != nil {
+				return err
+			}
+			svcLineDiscounts = preview.LineDiscounts
+			svcTotalDiscount = preview.TotalDiscount
+		}
 
 		subtotal := roomLine.SubtotalAmount
 		vat := roomLine.VatAmount
@@ -122,6 +279,28 @@ func (s *Service) CheckOut(ctx context.Context, actor auth.Principal, params Che
 
 		for idx, c := range consumptions {
 			cid := c.ID
+			lineDisc := decimal.Zero
+			lineSub := c.SubtotalAmount
+			lineVat := c.VatAmount
+			lineTotal := c.TotalAmount
+			if idx < len(svcLineDiscounts) && svcLineDiscounts[idx].GreaterThan(decimal.Zero) {
+				lineDisc = svcLineDiscounts[idx]
+				afterSub := c.SubtotalAmount.Sub(lineDisc)
+				if afterSub.IsNegative() {
+					afterSub = decimal.Zero
+				}
+				snap, err := s.pricing.CalculateWithRate(afterSub, &pricingapp.VATRate{
+					ID:   c.VatRateID,
+					Rate: c.VatRateSnapshot,
+				}, currency)
+				if err != nil {
+					return err
+				}
+				lineSub = snap.Subtotal
+				lineVat = snap.VatAmount
+				lineTotal = snap.TotalAmount
+			}
+
 			svcLine := domain.InvoiceLine{
 				ID:                   s.ids.NewUUID(),
 				InvoiceID:            invoiceID,
@@ -131,9 +310,10 @@ func (s *Service) CheckOut(ctx context.Context, actor auth.Principal, params Che
 				Quantity:             c.Quantity,
 				UnitPrice:            c.UnitPriceSnapshot,
 				VatRate:              c.VatRateSnapshot,
-				SubtotalAmount:       c.SubtotalAmount,
-				VatAmount:            c.VatAmount,
-				LineTotal:            c.TotalAmount,
+				SubtotalAmount:       lineSub,
+				DiscountAmount:       lineDisc,
+				VatAmount:            lineVat,
+				LineTotal:            lineTotal,
 				ServiceConsumptionID: &cid,
 			}
 			linesToInsert = append(linesToInsert, svcLine)
@@ -165,10 +345,7 @@ func (s *Service) CheckOut(ctx context.Context, actor auth.Principal, params Che
 			paidAt = &t
 		}
 
-		currency := strings.TrimSpace(updatedBooking.Currency)
-		if currency == "" {
-			currency = "VND"
-		}
+		totalInvoiceDiscount := updatedBooking.DiscountAmount.Add(svcTotalDiscount)
 
 		// 5. Persist immutable invoice + invoice lines.
 		createdInvoice, err := s.repo.InsertInvoice(txCtx, domain.Invoice{
@@ -179,6 +356,7 @@ func (s *Service) CheckOut(ctx context.Context, actor auth.Principal, params Che
 			CustomerID:         updatedBooking.CustomerID,
 			Currency:           currency,
 			SubtotalAmount:     subtotal,
+			DiscountAmount:     totalInvoiceDiscount,
 			VatAmount:          vat,
 			TotalAmount:        total,
 			AlreadyPaidAmount:  alreadyPaid,
@@ -201,6 +379,13 @@ func (s *Service) CheckOut(ctx context.Context, actor auth.Principal, params Che
 				return err
 			}
 			persistedLines = append(persistedLines, saved)
+		}
+
+		// Persist SERVICE promotion application linked to the newly created invoice (1 SERVICE code per invoice).
+		if promoCode != "" && s.promotions != nil {
+			if _, _, err := s.promotions.ConsumeServicePromotionLocked(txCtx, promoCode, updatedBooking.CustomerID, createdInvoice.ID, svcInputs, now); err != nil {
+				return err
+			}
 		}
 
 		// 6. Transition physical room -> cleaning (atomic: failure rolls back entire check-out).

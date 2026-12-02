@@ -50,7 +50,30 @@ const checkInOutService = {
     return mapServiceConsumption(data?.data || data);
   },
 
-  async checkOut(bookingId, { note = '', stayId = '', newServices = [] } = {}) {
+  async previewCheckoutPromotion(stayId, code) {
+    const { data } = await api.post(`/stays/${encodeURIComponent(stayId)}/checkout/preview-promotion`, {
+      code: String(code || '').trim().toUpperCase(),
+    });
+    const res = data?.data || data;
+    return {
+      code: res?.code || '',
+      originalServiceSubtotal: parseMoney(res?.originalServiceSubtotal),
+      serviceDiscountAmount: parseMoney(res?.serviceDiscountAmount),
+      serviceSubtotalAfter: parseMoney(res?.serviceSubtotalAfter),
+      serviceVatAfter: parseMoney(res?.serviceVatAfter),
+      serviceTotalAfter: parseMoney(res?.serviceTotalAfter),
+      lines: (res?.lines || []).map((ln) => ({
+        ...ln,
+        originalSubtotal: parseMoney(ln.originalSubtotal),
+        discountAmount: parseMoney(ln.discountAmount),
+        subtotalAfter: parseMoney(ln.subtotalAfter),
+        vatAfter: parseMoney(ln.vatAfter),
+        lineTotalAfter: parseMoney(ln.lineTotalAfter),
+      })),
+    };
+  },
+
+  async checkOut(bookingId, { note = '', stayId = '', newServices = [], servicePromotionCode = '' } = {}) {
     if (stayId && Array.isArray(newServices) && newServices.length > 0) {
       for (const svc of newServices) {
         if (svc.serviceId && Number(svc.quantity) > 0) {
@@ -63,7 +86,9 @@ const checkInOutService = {
       }
     }
 
-    const payload = note ? { note: String(note).trim() } : {};
+    const payload = {};
+    if (note) payload.note = String(note).trim();
+    if (servicePromotionCode) payload.servicePromotionCode = String(servicePromotionCode).trim().toUpperCase();
     const { data } = await api.post(`/bookings/${encodeURIComponent(bookingId)}/check-out`, payload);
     const res = data?.data || data;
     return {

@@ -101,6 +101,7 @@ type InvoiceLine struct {
 	UnitPrice            decimal.Decimal `json:"unitPrice"`
 	VatRate              decimal.Decimal `json:"vatRate"`
 	SubtotalAmount       decimal.Decimal `json:"subtotalAmount"`
+	DiscountAmount       decimal.Decimal `json:"discountAmount"`
 	VatAmount            decimal.Decimal `json:"vatAmount"`
 	LineTotal            decimal.Decimal `json:"lineTotal"`
 	ServiceConsumptionID *uuid.UUID      `json:"serviceConsumptionId,omitempty"`
@@ -131,6 +132,7 @@ type Invoice struct {
 	CustomerID         uuid.UUID       `json:"customerId"`
 	Currency           string          `json:"currency"`
 	SubtotalAmount     decimal.Decimal `json:"subtotalAmount"`
+	DiscountAmount     decimal.Decimal `json:"discountAmount"`
 	VatAmount          decimal.Decimal `json:"vatAmount"`
 	TotalAmount        decimal.Decimal `json:"totalAmount"`
 	AlreadyPaidAmount  decimal.Decimal `json:"alreadyPaidAmount"`

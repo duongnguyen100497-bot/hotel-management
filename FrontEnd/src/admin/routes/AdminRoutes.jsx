@@ -14,6 +14,7 @@ const Bookings = lazy(() => import('../pages/Bookings/index.jsx'));
 const Customers = lazy(() => import('../pages/Customers/index.jsx'));
 const CheckInOut = lazy(() => import('../pages/CheckInOut/index.jsx'));
 const Services = lazy(() => import('../pages/Services/index.jsx'));
+const Promotions = lazy(() => import('../pages/Promotions/index.jsx'));
 const Invoices = lazy(() => import('../pages/Invoices/index.jsx'));
 const Reports = lazy(() => import('../pages/Reports/index.jsx'));
 const Employees = lazy(() => import('../pages/Employees/index.jsx'));
@@ -39,6 +40,7 @@ export default function AdminRoutes() {
             <Route path={ROUTES.CUSTOMERS} element={guarded('customers', <Customers />)} />
             <Route path={ROUTES.CHECK_IN_OUT} element={guarded('checkInOut', <CheckInOut />)} />
             <Route path={ROUTES.SERVICES} element={guarded('services', <Services />)} />
+            <Route path={ROUTES.PROMOTIONS} element={guarded('promotions', <Promotions />)} />
             <Route path={ROUTES.INVOICES} element={guarded('invoices', <Invoices />)} />
             <Route path={ROUTES.REPORTS} element={guarded('reports', <Reports />)} />
             <Route path={ROUTES.EMPLOYEES} element={guarded('employees', <Employees />)} />

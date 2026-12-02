@@ -11,6 +11,7 @@ import (
 	auditapp "github.com/trandinh0506/hotel-management/backend/internal/modules/audit/application"
 	bookingapp "github.com/trandinh0506/hotel-management/backend/internal/modules/booking/application"
 	peopleapp "github.com/trandinh0506/hotel-management/backend/internal/modules/people/application"
+	promotionapp "github.com/trandinh0506/hotel-management/backend/internal/modules/promotion/application"
 	rbacapp "github.com/trandinh0506/hotel-management/backend/internal/modules/rbac/application"
 	"github.com/trandinh0506/hotel-management/backend/internal/modules/wallet/domain"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/apperror"
@@ -61,6 +62,7 @@ type Repository interface {
 	FindActivePaymentIntentsByBookingOrGroupForUpdate(ctx context.Context, bookingID uuid.UUID, bookingGroupID *uuid.UUID) ([]domain.PaymentIntent, error)
 	ClaimExpiredPaymentIntents(ctx context.Context, now time.Time, limit int) ([]domain.PaymentIntent, error)
 	UpdatePaymentIntentStatus(ctx context.Context, id uuid.UUID, status domain.PaymentIntentStatus, now time.Time) (domain.PaymentIntent, error)
+	FailPaymentIntent(ctx context.Context, id uuid.UUID, failureCode string, now time.Time) (domain.PaymentIntent, error)
 
 	InsertWalletHold(ctx context.Context, hold domain.WalletHold) (domain.WalletHold, error)
 	GetWalletHoldByIntentIDForUpdate(ctx context.Context, intentID uuid.UUID) (*domain.WalletHold, error)
@@ -98,6 +100,15 @@ type DepositSettingsReader interface {
 	GetDepositMultiplier(ctx context.Context) (int, error)
 }
 
+// PromotionPaymentPort is the optional port wired to the promotion module for ROOM promotion
+// validation, atomic consumption on settlement, and release on failure.
+type PromotionPaymentPort interface {
+	ValidateRoomPromotionForPayment(ctx context.Context, target bookingapp.PayableTarget, paymentSources []promotionapp.PaymentSource, now time.Time) (*promotionapp.PromotionApplication, error)
+	ConsumeRoomPromotionLocked(ctx context.Context, target bookingapp.PayableTarget, paymentSources []promotionapp.PaymentSource, now time.Time) (*promotionapp.PromotionApplication, error)
+	ReleaseRoomPromotionLocked(ctx context.Context, bookingID, bookingGroupID *uuid.UUID, now time.Time) error
+	ReleaseAndRestoreRoomPromotion(ctx context.Context, bookingID, bookingGroupID *uuid.UUID) error
+}
+
 // SePayConfig holds SePay incoming webhook verification and receiving account settings.
 type SePayConfig struct {
 	WebhookSecret    string
@@ -112,6 +123,7 @@ type Service struct {
 	repo            Repository
 	customers       peopleapp.CustomerReader
 	bookings        bookingapp.BookingStatusService
+	promotions      PromotionPaymentPort
 	authz           rbacapp.Authorizer
 	audit           auditapp.Recorder
 	outbox          auditapp.OutboxEnqueuer
@@ -126,6 +138,7 @@ type Service struct {
 var (
 	_ peopleapp.WalletProvisionerHook = (*Service)(nil)
 	_ bookingapp.BookingLifecycleHook = (*Service)(nil)
+	_ promotionapp.ActiveIntentChecker = (*Service)(nil)
 )
 
 // NewService constructs a wallet application service.

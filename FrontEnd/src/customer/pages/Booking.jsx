@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -13,7 +14,9 @@ import {
   Pencil,
   RefreshCw,
   Split,
+  Tag,
   Wallet,
+  X,
   XCircle,
 } from 'lucide-react';
 import SearchBooking from '../components/SearchBooking.jsx';
@@ -104,8 +107,28 @@ function CopyButton({ value, label = 'Sao chép' }) {
   );
 }
 
+function PromotionRevalidationBanner({ className = '' }) {
+  return (
+    <div
+      role="note"
+      className={`flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs leading-relaxed text-amber-900 ${className}`}
+    >
+      <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" />
+      <div>
+        <p>
+          Mã giảm giá chỉ được kiểm tra số lượng lần đầu khi bạn áp dụng, và sẽ được <strong>kiểm tra lại khi bạn thanh toán</strong>. Nếu mã đã hết lượt tại thời điểm đó, thanh toán sẽ không áp dụng được mã.
+        </p>
+        <p className="mt-0.5 italic text-amber-800">
+          (Chuyển khoản: nếu mã hết lượt, số tiền bạn đã chuyển sẽ được cộng vào ví.)
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export default function Booking() {
   const { roomId } = useParams();
+  const navigate = useNavigate();
   const { account, customer } = useCustomerAuth();
   const { hotel } = useSettings();
   const toast = useToast();
@@ -162,6 +185,13 @@ export default function Booking() {
   const [createdTarget, setCreatedTarget] = useState(null); // { mode, bookings, referenceCode, totalAmount, bookingId, bookingGroupId }
   const bookingIdempRef = useRef(createIdempotencyKey());
   const intentIdempRef = useRef(createIdempotencyKey());
+
+  // Promotion state (Bước 4)
+  const [promoCodeInput, setPromoCodeInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState(null);
+  const [applyingPromo, setApplyingPromo] = useState(false);
+  const [promoError, setPromoError] = useState('');
+  const [promoViolations, setPromoViolations] = useState([]);
 
   // Kết quả (Bước 5)
   const [outcome, setOutcome] = useState(null); // { ok, bookingResult?, intent?, status?, message? }
@@ -296,6 +326,74 @@ export default function Booking() {
     }, { replace: true });
   };
 
+  const checkPaymentStatus = useCallback(async (silent = false) => {
+    if (!outcome?.bookingResult || checkingStatus) return;
+    if (!silent) setCheckingStatus(true);
+    try {
+      // Poll payment intent first to catch failed + failureCode (e.g. PROMOTION_EXHAUSTED).
+      if (outcome.intent?.id) {
+        const latestIntent = await customerBookingService.getPaymentIntent(outcome.intent.id).catch(() => null);
+        if (latestIntent?.status === 'failed') {
+          setOutcome((prev) => ({
+            ...prev,
+            status: 'cancelled',
+            intent: latestIntent,
+          }));
+          if (!silent) {
+            toast.error('Thanh toán không thành công do mã giảm giá đã hết lượt. Tiền đã được cộng vào ví của bạn.');
+          }
+          return;
+        }
+      }
+
+      const res = await customerBookingService.getBookingStatus({
+        bookingId: outcome.bookingResult.bookingId,
+        bookingGroupId: outcome.bookingResult.bookingGroupId,
+      });
+      const isConfirmed = res.status === 'confirmed' || res.status === 'checked_in';
+      setOutcome((prev) => ({
+        ...prev,
+        status: res.status,
+        intent: isConfirmed ? { ...prev.intent, status: 'paid' } : prev.intent,
+      }));
+      if (isConfirmed) {
+        toast.success('Đã nhận thanh toán! Đặt phòng của bạn đã được xác nhận.');
+      } else if (!silent) {
+        toast.info('Chưa ghi nhận chuyển khoản. Vui lòng thử kiểm tra lại sau vài giây.');
+      }
+    } catch (e) {
+      if (!silent) toast.error(e.message || 'Không thể kiểm tra trạng thái.');
+    } finally {
+      if (!silent) setCheckingStatus(false);
+    }
+  }, [outcome?.bookingResult, outcome?.intent?.id, checkingStatus, toast]);
+
+  // Tự động polling trạng thái SePay intent ở Bước 5 để phát hiện paid hoặc failed (PROMOTION_EXHAUSTED)
+  useEffect(() => {
+    if (step !== 5 || !outcome?.ok || !outcome?.intent?.id) return undefined;
+    if (outcome.intent.status === 'paid' || outcome.intent.status === 'failed' || outcome.status === 'confirmed') {
+      return undefined;
+    }
+    const timer = setInterval(() => {
+      checkPaymentStatus(true);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [step, outcome?.ok, outcome?.intent?.id, outcome?.intent?.status, outcome?.status, checkPaymentStatus]);
+
+  // Tự động chuyển về trang đặt phòng khi SePay thất bại vì mã giảm giá hết lượt
+  const promoFailedInStep5 =
+    step === 5 &&
+    outcome?.intent?.status === 'failed' &&
+    ['PROMOTION_EXHAUSTED', 'PROMOTION_EXPIRED', 'PROMOTION_CUSTOMER_LIMIT'].includes(outcome?.intent?.failureCode);
+
+  useEffect(() => {
+    if (!promoFailedInStep5) return undefined;
+    const t = setTimeout(() => {
+      navigate(CUSTOMER_ROUTES.ROOMS, { replace: true });
+    }, 4500);
+    return () => clearTimeout(t);
+  }, [promoFailedInStep5, navigate]);
+
   const back = `${CUSTOMER_ROUTES.ROOMS}?${searchKey}`;
 
   if (loading && !room) {
@@ -320,7 +418,9 @@ export default function Booking() {
   if (!room) return null;
 
   const activeQuote = hold?.quote || quote;
-  const totalPayable = parseMoney(activeQuote?.totalAmount ?? 0);
+  const originalTotalPayable = parseMoney(activeQuote?.totalAmount ?? 0);
+  const totalPayable = appliedPromo ? parseMoney(appliedPromo.totalAfter) : originalTotalPayable;
+  const isFreeAfterPromo = Boolean(appliedPromo) && totalPayable === 0;
   const availableBalance = parseMoney(wallet?.availableBalance ?? 0);
   const canPayFullWallet = totalPayable > 0 && availableBalance >= totalPayable;
   const canSplit = totalPayable > 0 && availableBalance > 0;
@@ -412,11 +512,102 @@ export default function Booking() {
     setStep(targetStep);
   };
 
-  // Bước 4 -> Bước 5: Tạo booking/booking-group từ hold + tạo Payment Intent (Wallet / SePay / Split)
+  // Đảm bảo đã có booking/booking-group pending từ hold trước khi áp mã giảm giá hoặc tạo payment intent
+  const ensurePendingTarget = async () => {
+    if (createdTarget) return createdTarget;
+    const target = await customerBookingService.submitBookingFromHold({
+      hold,
+      guest,
+      search,
+      idempotencyKey: bookingIdempRef.current,
+    });
+    setCreatedTarget(target);
+    return target;
+  };
+
+  const handleApplyPromo = async () => {
+    const code = promoCodeInput.trim().toUpperCase();
+    if (!code || applyingPromo) return;
+    if (!hold || holdTimer.expired) {
+      setPromoError('Phiên giữ phòng đã hết hạn. Vui lòng giữ phòng lại.');
+      return;
+    }
+    setApplyingPromo(true);
+    setPromoError('');
+    setPromoViolations([]);
+    try {
+      const target = await ensurePendingTarget();
+      const res = await customerBookingService.applyRoomPromotion({
+        bookingId: target.bookingId,
+        bookingGroupId: target.bookingGroupId,
+        code,
+      });
+      setAppliedPromo(res);
+      intentIdempRef.current = createIdempotencyKey();
+      toast.success(`Đã áp dụng mã ${res.code} (-${formatCurrency(res.discountAmount)})`);
+    } catch (e) {
+      setPromoError(e.message || 'Không thể áp dụng mã giảm giá.');
+      setPromoViolations(Array.isArray(e.violations) ? e.violations : []);
+    } finally {
+      setApplyingPromo(false);
+    }
+  };
+
+  const handleRemovePromo = async () => {
+    if (!createdTarget || applyingPromo) return;
+    setApplyingPromo(true);
+    setPromoError('');
+    setPromoViolations([]);
+    try {
+      await customerBookingService.removeRoomPromotion({
+        bookingId: createdTarget.bookingId,
+        bookingGroupId: createdTarget.bookingGroupId,
+      });
+      setAppliedPromo(null);
+      setPromoCodeInput('');
+      intentIdempRef.current = createIdempotencyKey();
+      toast.info('Đã gỡ mã giảm giá.');
+    } catch (e) {
+      setPromoError(e.message || 'Không thể gỡ mã giảm giá.');
+    } finally {
+      setApplyingPromo(false);
+    }
+  };
+
+  // Bước 4 -> Bước 5: Tạo booking/booking-group từ hold + tạo Payment Intent (Wallet / SePay / Split) hoặc confirm-free (0 đ)
   const confirmAndPay = async () => {
     if (submitting) return;
     if (!hold || holdTimer.expired) {
       setSubmitError('Phiên giữ phòng đã hết hạn. Vui lòng giữ phòng lại để tiếp tục.');
+      return;
+    }
+
+    if (isFreeAfterPromo) {
+      setSubmitting(true);
+      setSubmitError('');
+      try {
+        const target = await ensurePendingTarget();
+        await customerBookingService.confirmFreeBooking({
+          bookingId: target.bookingId,
+          bookingGroupId: target.bookingGroupId,
+        });
+        setOutcome({
+          ok: true,
+          bookingResult: { ...target, totalAmount: 0 },
+          intent: { status: 'paid', totalAmount: 0, walletAmount: 0, bankAmount: 0 },
+          status: 'confirmed',
+        });
+        setStep(5);
+      } catch (e) {
+        if (e?.code === 'PROMOTION_EXHAUSTED' || e?.code === 'PROMOTION_EXPIRED' || e?.code === 'PROMOTION_CUSTOMER_LIMIT') {
+          setAppliedPromo(null);
+          intentIdempRef.current = createIdempotencyKey();
+          toast.error('Mã giảm giá đã hết lượt hoặc không còn hiệu lực. Giá đã được khôi phục về giá gốc.');
+        }
+        setSubmitError(e.message || 'Không thể xác nhận đặt phòng.');
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
 
@@ -442,17 +633,7 @@ export default function Booking() {
     setSubmitting(true);
     setSubmitError('');
     try {
-      let target = createdTarget;
-      if (!target) {
-        target = await customerBookingService.submitBookingFromHold({
-          hold,
-          guest,
-          search,
-          idempotencyKey: bookingIdempRef.current,
-        });
-        setCreatedTarget(target);
-      }
-
+      const target = await ensurePendingTarget();
       const paymentRes = await customerBookingService.createPaymentIntent(
         {
           bookingId: target.bookingId,
@@ -465,41 +646,21 @@ export default function Booking() {
       const paid = paymentRes?.intent?.status === 'paid';
       setOutcome({
         ok: true,
-        bookingResult: target,
+        bookingResult: { ...target, totalAmount: totalPayable },
         intent: paymentRes.intent,
         status: paid ? 'confirmed' : 'pending',
+        hadPromotion: Boolean(appliedPromo),
       });
       setStep(5);
     } catch (e) {
+      if (e?.code === 'PROMOTION_EXHAUSTED' || e?.code === 'PROMOTION_EXPIRED' || e?.code === 'PROMOTION_CUSTOMER_LIMIT') {
+        setAppliedPromo(null);
+        intentIdempRef.current = createIdempotencyKey();
+        toast.error('Mã giảm giá đã hết lượt tại thời điểm thanh toán. Ví không bị trừ và giá đã trở về giá gốc.');
+      }
       setSubmitError(e.message || 'Không thể hoàn tất đặt phòng và thanh toán.');
     } finally {
       setSubmitting(false);
-    }
-  };
-
-  const checkPaymentStatus = async () => {
-    if (!outcome?.bookingResult || checkingStatus) return;
-    setCheckingStatus(true);
-    try {
-      const res = await customerBookingService.getBookingStatus({
-        bookingId: outcome.bookingResult.bookingId,
-        bookingGroupId: outcome.bookingResult.bookingGroupId,
-      });
-      const isConfirmed = res.status === 'confirmed' || res.status === 'checked_in';
-      setOutcome((prev) => ({
-        ...prev,
-        status: res.status,
-        intent: isConfirmed ? { ...prev.intent, status: 'paid' } : prev.intent,
-      }));
-      if (isConfirmed) {
-        toast.success('Đã nhận thanh toán! Đặt phòng của bạn đã được xác nhận.');
-      } else {
-        toast.info('Chưa ghi nhận chuyển khoản. Vui lòng thử kiểm tra lại sau vài giây.');
-      }
-    } catch (e) {
-      toast.error(e.message || 'Không thể kiểm tra trạng thái.');
-    } finally {
-      setCheckingStatus(false);
     }
   };
 
@@ -515,6 +676,27 @@ export default function Booking() {
     const isPaid = outcome.intent?.status === 'paid' || outcome.status === 'confirmed';
     const intent = outcome.intent;
     const br = outcome.bookingResult;
+
+    if (promoFailedInStep5) {
+      return (
+        <div className="c-container max-w-3xl py-12">
+          <div className="rounded-[2rem] border border-red-100 bg-white p-8 text-center shadow-lift sm:p-12" role="alert">
+            <span className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-red-50 text-danger">
+              <XCircle size={44} />
+            </span>
+            <h1 className="mt-5 text-2xl font-extrabold text-brand sm:text-3xl">Thanh toán không thành công</h1>
+            <p className="mx-auto mt-3 max-w-lg text-sm leading-relaxed text-slate-700">
+              Thanh toán không thành công do mã giảm giá đã hết lượt. Tiền đã được cộng vào ví của bạn, vui lòng đặt phòng lại.
+            </p>
+            <p className="mt-2 text-xs text-muted">Đang tự động chuyển về trang đặt phòng…</p>
+            <div className="mt-7 flex flex-wrap justify-center gap-3">
+              <Link to={CUSTOMER_ROUTES.ROOMS} className="c-btn-primary c-btn-lg">Đặt phòng lại ngay</Link>
+              <Link to={`${CUSTOMER_ROUTES.ACCOUNT}?tab=wallet`} className="c-btn-outline c-btn-lg">Kiểm tra ví của tôi</Link>
+            </div>
+          </div>
+        </div>
+      );
+    }
 
     return (
       <div className="c-container max-w-3xl py-12">
@@ -578,9 +760,14 @@ export default function Booking() {
                   </p>
                 )}
 
+                {/* Banner cảnh báo bắt buộc vị trí #3: màn QR / chuyển khoản SePay */}
+                {(outcome.hadPromotion || intent.promotionApplicationId) && (
+                  <PromotionRevalidationBanner className="mt-4" />
+                )}
+
                 <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
                   <CopyButton value={buildDemoSepayCommand(intent)} label="Copy lệnh demo SePay" />
-                  <button type="button" className="c-btn-primary c-btn-sm" onClick={checkPaymentStatus} disabled={checkingStatus}>
+                  <button type="button" className="c-btn-primary c-btn-sm" onClick={() => checkPaymentStatus(false)} disabled={checkingStatus}>
                     {checkingStatus ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
                     Kiểm tra trạng thái thanh toán
                   </button>
@@ -817,7 +1004,109 @@ export default function Booking() {
                 </span>
               </div>
 
-              <h2 id="step4" className="text-2xl font-bold text-brand">Chọn phương thức thanh toán</h2>
+              {/* Mã giảm giá tiền phòng (ROOM) */}
+              <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 text-base font-bold text-brand">
+                    <Tag size={17} className="text-accent" /> Mã giảm giá tiền phòng
+                  </h3>
+                  {appliedPromo && (
+                    <button
+                      type="button"
+                      onClick={handleRemovePromo}
+                      disabled={applyingPromo || submitting}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                    >
+                      <X size={13} /> Gỡ mã
+                    </button>
+                  )}
+                </div>
+
+                {!appliedPromo ? (
+                  <div className="mt-3">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={promoCodeInput}
+                        onChange={(e) => {
+                          setPromoCodeInput(e.target.value.toUpperCase());
+                          setPromoError('');
+                          setPromoViolations([]);
+                        }}
+                        placeholder="Nhập mã giảm giá (VD: SUMMER20)"
+                        className="c-input flex-1 uppercase"
+                        disabled={applyingPromo || submitting || holdTimer.expired}
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyPromo}
+                        disabled={!promoCodeInput.trim() || applyingPromo || submitting || holdTimer.expired}
+                        className="c-btn-primary c-btn-sm whitespace-nowrap"
+                      >
+                        {applyingPromo ? <Loader2 size={15} className="animate-spin" /> : 'Áp dụng'}
+                      </button>
+                    </div>
+                    {promoError && (
+                      <div role="alert" className="mt-2.5 rounded-xl bg-red-50 px-3.5 py-2.5 text-xs text-danger">
+                        <p className="font-semibold">{promoError}</p>
+                        {promoViolations.length > 0 && (
+                          <ul className="mt-1 list-disc pl-4">
+                            {promoViolations.map((v, idx) => (
+                              <li key={`${v.rule}-${idx}`}>{v.message}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mt-3 space-y-2.5 text-sm">
+                    <div className="rounded-xl bg-emerald-50 p-3.5 text-emerald-900">
+                      <div className="flex items-center justify-between font-semibold">
+                        <span>Mã đã áp dụng: <span className="font-mono">{appliedPromo.code}</span></span>
+                        <span className="text-emerald-700">-{formatCurrency(appliedPromo.discountAmount)}</span>
+                      </div>
+                      <div className="mt-2 space-y-1 border-t border-emerald-200/70 pt-2 text-xs text-emerald-800">
+                        <div className="flex justify-between">
+                          <span>Giá gốc (gồm VAT)</span>
+                          <span className="line-through">{formatCurrency(originalTotalPayable)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Tạm tính sau giảm</span>
+                          <span>{formatCurrency(appliedPromo.subtotalAfter)}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>VAT tính lại sau giảm</span>
+                          <span>{formatCurrency(appliedPromo.vatAfter)}</span>
+                        </div>
+                        <div className="flex justify-between text-sm font-bold text-brand">
+                          <span>Tổng thanh toán mới</span>
+                          <span>{formatCurrency(appliedPromo.totalAfter)}</span>
+                        </div>
+                      </div>
+                      {Array.isArray(appliedPromo.allowedPaymentSources) && appliedPromo.allowedPaymentSources.length > 0 && (
+                        <p className="mt-2 text-xs font-medium text-amber-800">
+                          Lưu ý nguồn thanh toán được phép: {appliedPromo.allowedPaymentSources.map((s) => (s === 'wallet' ? 'Ví điện tử' : 'Chuyển khoản SePay')).join(', ')}.
+                        </p>
+                      )}
+                    </div>
+                    {/* Banner cảnh báo bắt buộc vị trí #1: ngay khi áp mã thành công */}
+                    <PromotionRevalidationBanner />
+                  </div>
+                )}
+              </div>
+
+              <h2 id="step4" className="text-2xl font-bold text-brand">
+                {isFreeAfterPromo ? 'Xác nhận đặt phòng miễn phí (0 ₫)' : 'Chọn phương thức thanh toán'}
+              </h2>
+
+              {/* Banner cảnh báo bắt buộc vị trí #2: ở bước chọn nguồn tiền */}
+              {appliedPromo && !isFreeAfterPromo && (
+                <PromotionRevalidationBanner className="mt-3" />
+              )}
+
+              {!isFreeAfterPromo && (
+                <>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-surface px-4 py-3 text-sm">
                 <span className="flex items-center gap-2 text-slate-600">
                   <Wallet size={17} className="text-accent" /> Số dư ví khả dụng:
@@ -932,6 +1221,8 @@ export default function Booking() {
                   </span>
                 </label>
               </fieldset>
+                </>
+              )}
 
               {submitError && (
                 <p role="alert" className="mt-4 flex items-start gap-2 rounded-2xl bg-red-50 px-4 py-3 text-sm font-medium text-danger">
@@ -951,6 +1242,8 @@ export default function Booking() {
                   <button type="button" className="c-btn-primary c-btn-lg" onClick={confirmAndPay} disabled={submitting}>
                     {submitting ? (
                       <><Loader2 size={18} className="animate-spin" /> Đang xử lý…</>
+                    ) : isFreeAfterPromo ? (
+                      <>Xác nhận đặt phòng (0 ₫)</>
                     ) : paymentMode === 'wallet' ? (
                       <>Thanh toán {formatCurrency(totalPayable)}</>
                     ) : (

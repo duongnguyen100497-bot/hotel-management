@@ -14,6 +14,42 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+const applyBookingPromotionPricing = `-- name: ApplyBookingPromotionPricing :execrows
+UPDATE bookings
+SET original_subtotal_amount = subtotal_amount,
+    discount_amount          = $2,
+    subtotal_amount          = $3,
+    vat_amount               = $4,
+    total_amount             = $3::numeric(14,2) + $4::numeric(14,2),
+    updated_at               = $5,
+    version                  = version + 1
+WHERE id = $1
+  AND status = 'pending'
+  AND original_subtotal_amount IS NULL
+`
+
+type ApplyBookingPromotionPricingParams struct {
+	ID             uuid.UUID       `json:"id"`
+	DiscountAmount decimal.Decimal `json:"discount_amount"`
+	SubtotalAmount decimal.Decimal `json:"subtotal_amount"`
+	VatAmount      decimal.Decimal `json:"vat_amount"`
+	UpdatedAt      time.Time       `json:"updated_at"`
+}
+
+func (q *Queries) ApplyBookingPromotionPricing(ctx context.Context, arg ApplyBookingPromotionPricingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, applyBookingPromotionPricing,
+		arg.ID,
+		arg.DiscountAmount,
+		arg.SubtotalAmount,
+		arg.VatAmount,
+		arg.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const claimExpiredPendingBookings = `-- name: ClaimExpiredPendingBookings :many
 SELECT
     id, reference_code, booking_group_id, customer_id, room_id, room_type_id,
@@ -234,7 +270,7 @@ SELECT
     lower(b.stay)::date AS check_in, upper(b.stay)::date AS check_out,
     b.adults, b.children, b.status,
     b.nightly_rate_snapshot, b.vat_rate_id, b.vat_rate_snapshot,
-    b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
+    b.original_subtotal_amount, b.discount_amount, b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
     b.special_request, b.expires_at, b.cancelled_at, b.cancel_reason,
     b.idempotency_key, b.created_at, b.updated_at, b.version,
     g.full_name AS guest_full_name, g.phone AS guest_phone, g.email AS guest_email,
@@ -252,38 +288,40 @@ type GetBookingByCustomerIdempotencyKeyParams struct {
 }
 
 type GetBookingByCustomerIdempotencyKeyRow struct {
-	ID                   uuid.UUID       `json:"id"`
-	ReferenceCode        string          `json:"reference_code"`
-	BookingGroupID       *uuid.UUID      `json:"booking_group_id"`
-	CustomerID           uuid.UUID       `json:"customer_id"`
-	RoomID               uuid.UUID       `json:"room_id"`
-	RoomTypeID           uuid.UUID       `json:"room_type_id"`
-	CheckIn              pgtype.Date     `json:"check_in"`
-	CheckOut             pgtype.Date     `json:"check_out"`
-	Adults               int16           `json:"adults"`
-	Children             int16           `json:"children"`
-	Status               string          `json:"status"`
-	NightlyRateSnapshot  decimal.Decimal `json:"nightly_rate_snapshot"`
-	VatRateID            uuid.UUID       `json:"vat_rate_id"`
-	VatRateSnapshot      decimal.Decimal `json:"vat_rate_snapshot"`
-	SubtotalAmount       decimal.Decimal `json:"subtotal_amount"`
-	VatAmount            decimal.Decimal `json:"vat_amount"`
-	TotalAmount          decimal.Decimal `json:"total_amount"`
-	Currency             string          `json:"currency"`
-	SpecialRequest       pgtype.Text     `json:"special_request"`
-	ExpiresAt            *time.Time      `json:"expires_at"`
-	CancelledAt          *time.Time      `json:"cancelled_at"`
-	CancelReason         pgtype.Text     `json:"cancel_reason"`
-	IdempotencyKey       pgtype.Text     `json:"idempotency_key"`
-	CreatedAt            time.Time       `json:"created_at"`
-	UpdatedAt            time.Time       `json:"updated_at"`
-	Version              int32           `json:"version"`
-	GuestFullName        pgtype.Text     `json:"guest_full_name"`
-	GuestPhone           pgtype.Text     `json:"guest_phone"`
-	GuestEmail           pgtype.Text     `json:"guest_email"`
-	GuestNationalityCode pgtype.Text     `json:"guest_nationality_code"`
-	GuestSpecialRequest  pgtype.Text     `json:"guest_special_request"`
-	GuestCreatedAt       *time.Time      `json:"guest_created_at"`
+	ID                     uuid.UUID           `json:"id"`
+	ReferenceCode          string              `json:"reference_code"`
+	BookingGroupID         *uuid.UUID          `json:"booking_group_id"`
+	CustomerID             uuid.UUID           `json:"customer_id"`
+	RoomID                 uuid.UUID           `json:"room_id"`
+	RoomTypeID             uuid.UUID           `json:"room_type_id"`
+	CheckIn                pgtype.Date         `json:"check_in"`
+	CheckOut               pgtype.Date         `json:"check_out"`
+	Adults                 int16               `json:"adults"`
+	Children               int16               `json:"children"`
+	Status                 string              `json:"status"`
+	NightlyRateSnapshot    decimal.Decimal     `json:"nightly_rate_snapshot"`
+	VatRateID              uuid.UUID           `json:"vat_rate_id"`
+	VatRateSnapshot        decimal.Decimal     `json:"vat_rate_snapshot"`
+	OriginalSubtotalAmount decimal.NullDecimal `json:"original_subtotal_amount"`
+	DiscountAmount         decimal.Decimal     `json:"discount_amount"`
+	SubtotalAmount         decimal.Decimal     `json:"subtotal_amount"`
+	VatAmount              decimal.Decimal     `json:"vat_amount"`
+	TotalAmount            decimal.Decimal     `json:"total_amount"`
+	Currency               string              `json:"currency"`
+	SpecialRequest         pgtype.Text         `json:"special_request"`
+	ExpiresAt              *time.Time          `json:"expires_at"`
+	CancelledAt            *time.Time          `json:"cancelled_at"`
+	CancelReason           pgtype.Text         `json:"cancel_reason"`
+	IdempotencyKey         pgtype.Text         `json:"idempotency_key"`
+	CreatedAt              time.Time           `json:"created_at"`
+	UpdatedAt              time.Time           `json:"updated_at"`
+	Version                int32               `json:"version"`
+	GuestFullName          pgtype.Text         `json:"guest_full_name"`
+	GuestPhone             pgtype.Text         `json:"guest_phone"`
+	GuestEmail             pgtype.Text         `json:"guest_email"`
+	GuestNationalityCode   pgtype.Text         `json:"guest_nationality_code"`
+	GuestSpecialRequest    pgtype.Text         `json:"guest_special_request"`
+	GuestCreatedAt         *time.Time          `json:"guest_created_at"`
 }
 
 func (q *Queries) GetBookingByCustomerIdempotencyKey(ctx context.Context, arg GetBookingByCustomerIdempotencyKeyParams) (GetBookingByCustomerIdempotencyKeyRow, error) {
@@ -304,6 +342,8 @@ func (q *Queries) GetBookingByCustomerIdempotencyKey(ctx context.Context, arg Ge
 		&i.NightlyRateSnapshot,
 		&i.VatRateID,
 		&i.VatRateSnapshot,
+		&i.OriginalSubtotalAmount,
+		&i.DiscountAmount,
 		&i.SubtotalAmount,
 		&i.VatAmount,
 		&i.TotalAmount,
@@ -332,7 +372,7 @@ SELECT
     lower(b.stay)::date AS check_in, upper(b.stay)::date AS check_out,
     b.adults, b.children, b.status,
     b.nightly_rate_snapshot, b.vat_rate_id, b.vat_rate_snapshot,
-    b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
+    b.original_subtotal_amount, b.discount_amount, b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
     b.special_request, b.expires_at, b.cancelled_at, b.cancel_reason,
     b.idempotency_key, b.created_at, b.updated_at, b.version,
     g.full_name AS guest_full_name, g.phone AS guest_phone, g.email AS guest_email,
@@ -344,38 +384,40 @@ WHERE b.id = $1
 `
 
 type GetBookingByIDRow struct {
-	ID                   uuid.UUID       `json:"id"`
-	ReferenceCode        string          `json:"reference_code"`
-	BookingGroupID       *uuid.UUID      `json:"booking_group_id"`
-	CustomerID           uuid.UUID       `json:"customer_id"`
-	RoomID               uuid.UUID       `json:"room_id"`
-	RoomTypeID           uuid.UUID       `json:"room_type_id"`
-	CheckIn              pgtype.Date     `json:"check_in"`
-	CheckOut             pgtype.Date     `json:"check_out"`
-	Adults               int16           `json:"adults"`
-	Children             int16           `json:"children"`
-	Status               string          `json:"status"`
-	NightlyRateSnapshot  decimal.Decimal `json:"nightly_rate_snapshot"`
-	VatRateID            uuid.UUID       `json:"vat_rate_id"`
-	VatRateSnapshot      decimal.Decimal `json:"vat_rate_snapshot"`
-	SubtotalAmount       decimal.Decimal `json:"subtotal_amount"`
-	VatAmount            decimal.Decimal `json:"vat_amount"`
-	TotalAmount          decimal.Decimal `json:"total_amount"`
-	Currency             string          `json:"currency"`
-	SpecialRequest       pgtype.Text     `json:"special_request"`
-	ExpiresAt            *time.Time      `json:"expires_at"`
-	CancelledAt          *time.Time      `json:"cancelled_at"`
-	CancelReason         pgtype.Text     `json:"cancel_reason"`
-	IdempotencyKey       pgtype.Text     `json:"idempotency_key"`
-	CreatedAt            time.Time       `json:"created_at"`
-	UpdatedAt            time.Time       `json:"updated_at"`
-	Version              int32           `json:"version"`
-	GuestFullName        pgtype.Text     `json:"guest_full_name"`
-	GuestPhone           pgtype.Text     `json:"guest_phone"`
-	GuestEmail           pgtype.Text     `json:"guest_email"`
-	GuestNationalityCode pgtype.Text     `json:"guest_nationality_code"`
-	GuestSpecialRequest  pgtype.Text     `json:"guest_special_request"`
-	GuestCreatedAt       *time.Time      `json:"guest_created_at"`
+	ID                     uuid.UUID           `json:"id"`
+	ReferenceCode          string              `json:"reference_code"`
+	BookingGroupID         *uuid.UUID          `json:"booking_group_id"`
+	CustomerID             uuid.UUID           `json:"customer_id"`
+	RoomID                 uuid.UUID           `json:"room_id"`
+	RoomTypeID             uuid.UUID           `json:"room_type_id"`
+	CheckIn                pgtype.Date         `json:"check_in"`
+	CheckOut               pgtype.Date         `json:"check_out"`
+	Adults                 int16               `json:"adults"`
+	Children               int16               `json:"children"`
+	Status                 string              `json:"status"`
+	NightlyRateSnapshot    decimal.Decimal     `json:"nightly_rate_snapshot"`
+	VatRateID              uuid.UUID           `json:"vat_rate_id"`
+	VatRateSnapshot        decimal.Decimal     `json:"vat_rate_snapshot"`
+	OriginalSubtotalAmount decimal.NullDecimal `json:"original_subtotal_amount"`
+	DiscountAmount         decimal.Decimal     `json:"discount_amount"`
+	SubtotalAmount         decimal.Decimal     `json:"subtotal_amount"`
+	VatAmount              decimal.Decimal     `json:"vat_amount"`
+	TotalAmount            decimal.Decimal     `json:"total_amount"`
+	Currency               string              `json:"currency"`
+	SpecialRequest         pgtype.Text         `json:"special_request"`
+	ExpiresAt              *time.Time          `json:"expires_at"`
+	CancelledAt            *time.Time          `json:"cancelled_at"`
+	CancelReason           pgtype.Text         `json:"cancel_reason"`
+	IdempotencyKey         pgtype.Text         `json:"idempotency_key"`
+	CreatedAt              time.Time           `json:"created_at"`
+	UpdatedAt              time.Time           `json:"updated_at"`
+	Version                int32               `json:"version"`
+	GuestFullName          pgtype.Text         `json:"guest_full_name"`
+	GuestPhone             pgtype.Text         `json:"guest_phone"`
+	GuestEmail             pgtype.Text         `json:"guest_email"`
+	GuestNationalityCode   pgtype.Text         `json:"guest_nationality_code"`
+	GuestSpecialRequest    pgtype.Text         `json:"guest_special_request"`
+	GuestCreatedAt         *time.Time          `json:"guest_created_at"`
 }
 
 func (q *Queries) GetBookingByID(ctx context.Context, id uuid.UUID) (GetBookingByIDRow, error) {
@@ -396,6 +438,8 @@ func (q *Queries) GetBookingByID(ctx context.Context, id uuid.UUID) (GetBookingB
 		&i.NightlyRateSnapshot,
 		&i.VatRateID,
 		&i.VatRateSnapshot,
+		&i.OriginalSubtotalAmount,
+		&i.DiscountAmount,
 		&i.SubtotalAmount,
 		&i.VatAmount,
 		&i.TotalAmount,
@@ -424,7 +468,7 @@ SELECT
     lower(stay)::date AS check_in, upper(stay)::date AS check_out,
     adults, children, status,
     nightly_rate_snapshot, vat_rate_id, vat_rate_snapshot,
-    subtotal_amount, vat_amount, total_amount, currency,
+    original_subtotal_amount, discount_amount, subtotal_amount, vat_amount, total_amount, currency,
     special_request, expires_at, cancelled_at, cancel_reason,
     idempotency_key, created_at, updated_at, version
 FROM bookings
@@ -433,32 +477,34 @@ FOR UPDATE
 `
 
 type GetBookingByIDForUpdateRow struct {
-	ID                  uuid.UUID       `json:"id"`
-	ReferenceCode       string          `json:"reference_code"`
-	BookingGroupID      *uuid.UUID      `json:"booking_group_id"`
-	CustomerID          uuid.UUID       `json:"customer_id"`
-	RoomID              uuid.UUID       `json:"room_id"`
-	RoomTypeID          uuid.UUID       `json:"room_type_id"`
-	CheckIn             pgtype.Date     `json:"check_in"`
-	CheckOut            pgtype.Date     `json:"check_out"`
-	Adults              int16           `json:"adults"`
-	Children            int16           `json:"children"`
-	Status              string          `json:"status"`
-	NightlyRateSnapshot decimal.Decimal `json:"nightly_rate_snapshot"`
-	VatRateID           uuid.UUID       `json:"vat_rate_id"`
-	VatRateSnapshot     decimal.Decimal `json:"vat_rate_snapshot"`
-	SubtotalAmount      decimal.Decimal `json:"subtotal_amount"`
-	VatAmount           decimal.Decimal `json:"vat_amount"`
-	TotalAmount         decimal.Decimal `json:"total_amount"`
-	Currency            string          `json:"currency"`
-	SpecialRequest      pgtype.Text     `json:"special_request"`
-	ExpiresAt           *time.Time      `json:"expires_at"`
-	CancelledAt         *time.Time      `json:"cancelled_at"`
-	CancelReason        pgtype.Text     `json:"cancel_reason"`
-	IdempotencyKey      pgtype.Text     `json:"idempotency_key"`
-	CreatedAt           time.Time       `json:"created_at"`
-	UpdatedAt           time.Time       `json:"updated_at"`
-	Version             int32           `json:"version"`
+	ID                     uuid.UUID           `json:"id"`
+	ReferenceCode          string              `json:"reference_code"`
+	BookingGroupID         *uuid.UUID          `json:"booking_group_id"`
+	CustomerID             uuid.UUID           `json:"customer_id"`
+	RoomID                 uuid.UUID           `json:"room_id"`
+	RoomTypeID             uuid.UUID           `json:"room_type_id"`
+	CheckIn                pgtype.Date         `json:"check_in"`
+	CheckOut               pgtype.Date         `json:"check_out"`
+	Adults                 int16               `json:"adults"`
+	Children               int16               `json:"children"`
+	Status                 string              `json:"status"`
+	NightlyRateSnapshot    decimal.Decimal     `json:"nightly_rate_snapshot"`
+	VatRateID              uuid.UUID           `json:"vat_rate_id"`
+	VatRateSnapshot        decimal.Decimal     `json:"vat_rate_snapshot"`
+	OriginalSubtotalAmount decimal.NullDecimal `json:"original_subtotal_amount"`
+	DiscountAmount         decimal.Decimal     `json:"discount_amount"`
+	SubtotalAmount         decimal.Decimal     `json:"subtotal_amount"`
+	VatAmount              decimal.Decimal     `json:"vat_amount"`
+	TotalAmount            decimal.Decimal     `json:"total_amount"`
+	Currency               string              `json:"currency"`
+	SpecialRequest         pgtype.Text         `json:"special_request"`
+	ExpiresAt              *time.Time          `json:"expires_at"`
+	CancelledAt            *time.Time          `json:"cancelled_at"`
+	CancelReason           pgtype.Text         `json:"cancel_reason"`
+	IdempotencyKey         pgtype.Text         `json:"idempotency_key"`
+	CreatedAt              time.Time           `json:"created_at"`
+	UpdatedAt              time.Time           `json:"updated_at"`
+	Version                int32               `json:"version"`
 }
 
 func (q *Queries) GetBookingByIDForUpdate(ctx context.Context, id uuid.UUID) (GetBookingByIDForUpdateRow, error) {
@@ -479,6 +525,8 @@ func (q *Queries) GetBookingByIDForUpdate(ctx context.Context, id uuid.UUID) (Ge
 		&i.NightlyRateSnapshot,
 		&i.VatRateID,
 		&i.VatRateSnapshot,
+		&i.OriginalSubtotalAmount,
+		&i.DiscountAmount,
 		&i.SubtotalAmount,
 		&i.VatAmount,
 		&i.TotalAmount,
@@ -636,7 +684,7 @@ RETURNING
     lower(stay)::date AS check_in, upper(stay)::date AS check_out,
     adults, children, status,
     nightly_rate_snapshot, vat_rate_id, vat_rate_snapshot,
-    subtotal_amount, vat_amount, total_amount, currency,
+    original_subtotal_amount, discount_amount, subtotal_amount, vat_amount, total_amount, currency,
     special_request, expires_at, cancelled_at, cancel_reason,
     idempotency_key, created_at, updated_at, version
 `
@@ -667,32 +715,34 @@ type InsertBookingParams struct {
 }
 
 type InsertBookingRow struct {
-	ID                  uuid.UUID       `json:"id"`
-	ReferenceCode       string          `json:"reference_code"`
-	BookingGroupID      *uuid.UUID      `json:"booking_group_id"`
-	CustomerID          uuid.UUID       `json:"customer_id"`
-	RoomID              uuid.UUID       `json:"room_id"`
-	RoomTypeID          uuid.UUID       `json:"room_type_id"`
-	CheckIn             pgtype.Date     `json:"check_in"`
-	CheckOut            pgtype.Date     `json:"check_out"`
-	Adults              int16           `json:"adults"`
-	Children            int16           `json:"children"`
-	Status              string          `json:"status"`
-	NightlyRateSnapshot decimal.Decimal `json:"nightly_rate_snapshot"`
-	VatRateID           uuid.UUID       `json:"vat_rate_id"`
-	VatRateSnapshot     decimal.Decimal `json:"vat_rate_snapshot"`
-	SubtotalAmount      decimal.Decimal `json:"subtotal_amount"`
-	VatAmount           decimal.Decimal `json:"vat_amount"`
-	TotalAmount         decimal.Decimal `json:"total_amount"`
-	Currency            string          `json:"currency"`
-	SpecialRequest      pgtype.Text     `json:"special_request"`
-	ExpiresAt           *time.Time      `json:"expires_at"`
-	CancelledAt         *time.Time      `json:"cancelled_at"`
-	CancelReason        pgtype.Text     `json:"cancel_reason"`
-	IdempotencyKey      pgtype.Text     `json:"idempotency_key"`
-	CreatedAt           time.Time       `json:"created_at"`
-	UpdatedAt           time.Time       `json:"updated_at"`
-	Version             int32           `json:"version"`
+	ID                     uuid.UUID           `json:"id"`
+	ReferenceCode          string              `json:"reference_code"`
+	BookingGroupID         *uuid.UUID          `json:"booking_group_id"`
+	CustomerID             uuid.UUID           `json:"customer_id"`
+	RoomID                 uuid.UUID           `json:"room_id"`
+	RoomTypeID             uuid.UUID           `json:"room_type_id"`
+	CheckIn                pgtype.Date         `json:"check_in"`
+	CheckOut               pgtype.Date         `json:"check_out"`
+	Adults                 int16               `json:"adults"`
+	Children               int16               `json:"children"`
+	Status                 string              `json:"status"`
+	NightlyRateSnapshot    decimal.Decimal     `json:"nightly_rate_snapshot"`
+	VatRateID              uuid.UUID           `json:"vat_rate_id"`
+	VatRateSnapshot        decimal.Decimal     `json:"vat_rate_snapshot"`
+	OriginalSubtotalAmount decimal.NullDecimal `json:"original_subtotal_amount"`
+	DiscountAmount         decimal.Decimal     `json:"discount_amount"`
+	SubtotalAmount         decimal.Decimal     `json:"subtotal_amount"`
+	VatAmount              decimal.Decimal     `json:"vat_amount"`
+	TotalAmount            decimal.Decimal     `json:"total_amount"`
+	Currency               string              `json:"currency"`
+	SpecialRequest         pgtype.Text         `json:"special_request"`
+	ExpiresAt              *time.Time          `json:"expires_at"`
+	CancelledAt            *time.Time          `json:"cancelled_at"`
+	CancelReason           pgtype.Text         `json:"cancel_reason"`
+	IdempotencyKey         pgtype.Text         `json:"idempotency_key"`
+	CreatedAt              time.Time           `json:"created_at"`
+	UpdatedAt              time.Time           `json:"updated_at"`
+	Version                int32               `json:"version"`
 }
 
 func (q *Queries) InsertBooking(ctx context.Context, arg InsertBookingParams) (InsertBookingRow, error) {
@@ -736,6 +786,8 @@ func (q *Queries) InsertBooking(ctx context.Context, arg InsertBookingParams) (I
 		&i.NightlyRateSnapshot,
 		&i.VatRateID,
 		&i.VatRateSnapshot,
+		&i.OriginalSubtotalAmount,
+		&i.DiscountAmount,
 		&i.SubtotalAmount,
 		&i.VatAmount,
 		&i.TotalAmount,
@@ -1088,7 +1140,7 @@ SELECT
     lower(b.stay)::date AS check_in, upper(b.stay)::date AS check_out,
     b.adults, b.children, b.status,
     b.nightly_rate_snapshot, b.vat_rate_id, b.vat_rate_snapshot,
-    b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
+    b.original_subtotal_amount, b.discount_amount, b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
     b.special_request, b.expires_at, b.cancelled_at, b.cancel_reason,
     b.idempotency_key, b.created_at, b.updated_at, b.version,
     g.full_name AS guest_full_name, g.phone AS guest_phone, g.email AS guest_email,
@@ -1101,38 +1153,40 @@ ORDER BY b.id ASC
 `
 
 type ListBookingsByGroupIDRow struct {
-	ID                   uuid.UUID       `json:"id"`
-	ReferenceCode        string          `json:"reference_code"`
-	BookingGroupID       *uuid.UUID      `json:"booking_group_id"`
-	CustomerID           uuid.UUID       `json:"customer_id"`
-	RoomID               uuid.UUID       `json:"room_id"`
-	RoomTypeID           uuid.UUID       `json:"room_type_id"`
-	CheckIn              pgtype.Date     `json:"check_in"`
-	CheckOut             pgtype.Date     `json:"check_out"`
-	Adults               int16           `json:"adults"`
-	Children             int16           `json:"children"`
-	Status               string          `json:"status"`
-	NightlyRateSnapshot  decimal.Decimal `json:"nightly_rate_snapshot"`
-	VatRateID            uuid.UUID       `json:"vat_rate_id"`
-	VatRateSnapshot      decimal.Decimal `json:"vat_rate_snapshot"`
-	SubtotalAmount       decimal.Decimal `json:"subtotal_amount"`
-	VatAmount            decimal.Decimal `json:"vat_amount"`
-	TotalAmount          decimal.Decimal `json:"total_amount"`
-	Currency             string          `json:"currency"`
-	SpecialRequest       pgtype.Text     `json:"special_request"`
-	ExpiresAt            *time.Time      `json:"expires_at"`
-	CancelledAt          *time.Time      `json:"cancelled_at"`
-	CancelReason         pgtype.Text     `json:"cancel_reason"`
-	IdempotencyKey       pgtype.Text     `json:"idempotency_key"`
-	CreatedAt            time.Time       `json:"created_at"`
-	UpdatedAt            time.Time       `json:"updated_at"`
-	Version              int32           `json:"version"`
-	GuestFullName        pgtype.Text     `json:"guest_full_name"`
-	GuestPhone           pgtype.Text     `json:"guest_phone"`
-	GuestEmail           pgtype.Text     `json:"guest_email"`
-	GuestNationalityCode pgtype.Text     `json:"guest_nationality_code"`
-	GuestSpecialRequest  pgtype.Text     `json:"guest_special_request"`
-	GuestCreatedAt       *time.Time      `json:"guest_created_at"`
+	ID                     uuid.UUID           `json:"id"`
+	ReferenceCode          string              `json:"reference_code"`
+	BookingGroupID         *uuid.UUID          `json:"booking_group_id"`
+	CustomerID             uuid.UUID           `json:"customer_id"`
+	RoomID                 uuid.UUID           `json:"room_id"`
+	RoomTypeID             uuid.UUID           `json:"room_type_id"`
+	CheckIn                pgtype.Date         `json:"check_in"`
+	CheckOut               pgtype.Date         `json:"check_out"`
+	Adults                 int16               `json:"adults"`
+	Children               int16               `json:"children"`
+	Status                 string              `json:"status"`
+	NightlyRateSnapshot    decimal.Decimal     `json:"nightly_rate_snapshot"`
+	VatRateID              uuid.UUID           `json:"vat_rate_id"`
+	VatRateSnapshot        decimal.Decimal     `json:"vat_rate_snapshot"`
+	OriginalSubtotalAmount decimal.NullDecimal `json:"original_subtotal_amount"`
+	DiscountAmount         decimal.Decimal     `json:"discount_amount"`
+	SubtotalAmount         decimal.Decimal     `json:"subtotal_amount"`
+	VatAmount              decimal.Decimal     `json:"vat_amount"`
+	TotalAmount            decimal.Decimal     `json:"total_amount"`
+	Currency               string              `json:"currency"`
+	SpecialRequest         pgtype.Text         `json:"special_request"`
+	ExpiresAt              *time.Time          `json:"expires_at"`
+	CancelledAt            *time.Time          `json:"cancelled_at"`
+	CancelReason           pgtype.Text         `json:"cancel_reason"`
+	IdempotencyKey         pgtype.Text         `json:"idempotency_key"`
+	CreatedAt              time.Time           `json:"created_at"`
+	UpdatedAt              time.Time           `json:"updated_at"`
+	Version                int32               `json:"version"`
+	GuestFullName          pgtype.Text         `json:"guest_full_name"`
+	GuestPhone             pgtype.Text         `json:"guest_phone"`
+	GuestEmail             pgtype.Text         `json:"guest_email"`
+	GuestNationalityCode   pgtype.Text         `json:"guest_nationality_code"`
+	GuestSpecialRequest    pgtype.Text         `json:"guest_special_request"`
+	GuestCreatedAt         *time.Time          `json:"guest_created_at"`
 }
 
 func (q *Queries) ListBookingsByGroupID(ctx context.Context, bookingGroupID *uuid.UUID) ([]ListBookingsByGroupIDRow, error) {
@@ -1159,6 +1213,8 @@ func (q *Queries) ListBookingsByGroupID(ctx context.Context, bookingGroupID *uui
 			&i.NightlyRateSnapshot,
 			&i.VatRateID,
 			&i.VatRateSnapshot,
+			&i.OriginalSubtotalAmount,
+			&i.DiscountAmount,
 			&i.SubtotalAmount,
 			&i.VatAmount,
 			&i.TotalAmount,
@@ -1194,7 +1250,7 @@ SELECT
     lower(b.stay)::date AS check_in, upper(b.stay)::date AS check_out,
     b.adults, b.children, b.status,
     b.nightly_rate_snapshot, b.vat_rate_id, b.vat_rate_snapshot,
-    b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
+    b.original_subtotal_amount, b.discount_amount, b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
     b.special_request, b.expires_at, b.cancelled_at, b.cancel_reason,
     b.idempotency_key, b.created_at, b.updated_at, b.version,
     g.full_name AS guest_full_name, g.phone AS guest_phone, g.email AS guest_email,
@@ -1220,38 +1276,40 @@ type ListBookingsFilteredParams struct {
 }
 
 type ListBookingsFilteredRow struct {
-	ID                   uuid.UUID       `json:"id"`
-	ReferenceCode        string          `json:"reference_code"`
-	BookingGroupID       *uuid.UUID      `json:"booking_group_id"`
-	CustomerID           uuid.UUID       `json:"customer_id"`
-	RoomID               uuid.UUID       `json:"room_id"`
-	RoomTypeID           uuid.UUID       `json:"room_type_id"`
-	CheckIn              pgtype.Date     `json:"check_in"`
-	CheckOut             pgtype.Date     `json:"check_out"`
-	Adults               int16           `json:"adults"`
-	Children             int16           `json:"children"`
-	Status               string          `json:"status"`
-	NightlyRateSnapshot  decimal.Decimal `json:"nightly_rate_snapshot"`
-	VatRateID            uuid.UUID       `json:"vat_rate_id"`
-	VatRateSnapshot      decimal.Decimal `json:"vat_rate_snapshot"`
-	SubtotalAmount       decimal.Decimal `json:"subtotal_amount"`
-	VatAmount            decimal.Decimal `json:"vat_amount"`
-	TotalAmount          decimal.Decimal `json:"total_amount"`
-	Currency             string          `json:"currency"`
-	SpecialRequest       pgtype.Text     `json:"special_request"`
-	ExpiresAt            *time.Time      `json:"expires_at"`
-	CancelledAt          *time.Time      `json:"cancelled_at"`
-	CancelReason         pgtype.Text     `json:"cancel_reason"`
-	IdempotencyKey       pgtype.Text     `json:"idempotency_key"`
-	CreatedAt            time.Time       `json:"created_at"`
-	UpdatedAt            time.Time       `json:"updated_at"`
-	Version              int32           `json:"version"`
-	GuestFullName        pgtype.Text     `json:"guest_full_name"`
-	GuestPhone           pgtype.Text     `json:"guest_phone"`
-	GuestEmail           pgtype.Text     `json:"guest_email"`
-	GuestNationalityCode pgtype.Text     `json:"guest_nationality_code"`
-	GuestSpecialRequest  pgtype.Text     `json:"guest_special_request"`
-	GuestCreatedAt       *time.Time      `json:"guest_created_at"`
+	ID                     uuid.UUID           `json:"id"`
+	ReferenceCode          string              `json:"reference_code"`
+	BookingGroupID         *uuid.UUID          `json:"booking_group_id"`
+	CustomerID             uuid.UUID           `json:"customer_id"`
+	RoomID                 uuid.UUID           `json:"room_id"`
+	RoomTypeID             uuid.UUID           `json:"room_type_id"`
+	CheckIn                pgtype.Date         `json:"check_in"`
+	CheckOut               pgtype.Date         `json:"check_out"`
+	Adults                 int16               `json:"adults"`
+	Children               int16               `json:"children"`
+	Status                 string              `json:"status"`
+	NightlyRateSnapshot    decimal.Decimal     `json:"nightly_rate_snapshot"`
+	VatRateID              uuid.UUID           `json:"vat_rate_id"`
+	VatRateSnapshot        decimal.Decimal     `json:"vat_rate_snapshot"`
+	OriginalSubtotalAmount decimal.NullDecimal `json:"original_subtotal_amount"`
+	DiscountAmount         decimal.Decimal     `json:"discount_amount"`
+	SubtotalAmount         decimal.Decimal     `json:"subtotal_amount"`
+	VatAmount              decimal.Decimal     `json:"vat_amount"`
+	TotalAmount            decimal.Decimal     `json:"total_amount"`
+	Currency               string              `json:"currency"`
+	SpecialRequest         pgtype.Text         `json:"special_request"`
+	ExpiresAt              *time.Time          `json:"expires_at"`
+	CancelledAt            *time.Time          `json:"cancelled_at"`
+	CancelReason           pgtype.Text         `json:"cancel_reason"`
+	IdempotencyKey         pgtype.Text         `json:"idempotency_key"`
+	CreatedAt              time.Time           `json:"created_at"`
+	UpdatedAt              time.Time           `json:"updated_at"`
+	Version                int32               `json:"version"`
+	GuestFullName          pgtype.Text         `json:"guest_full_name"`
+	GuestPhone             pgtype.Text         `json:"guest_phone"`
+	GuestEmail             pgtype.Text         `json:"guest_email"`
+	GuestNationalityCode   pgtype.Text         `json:"guest_nationality_code"`
+	GuestSpecialRequest    pgtype.Text         `json:"guest_special_request"`
+	GuestCreatedAt         *time.Time          `json:"guest_created_at"`
 }
 
 func (q *Queries) ListBookingsFiltered(ctx context.Context, arg ListBookingsFilteredParams) ([]ListBookingsFilteredRow, error) {
@@ -1285,6 +1343,8 @@ func (q *Queries) ListBookingsFiltered(ctx context.Context, arg ListBookingsFilt
 			&i.NightlyRateSnapshot,
 			&i.VatRateID,
 			&i.VatRateSnapshot,
+			&i.OriginalSubtotalAmount,
+			&i.DiscountAmount,
 			&i.SubtotalAmount,
 			&i.VatAmount,
 			&i.TotalAmount,
@@ -1498,6 +1558,41 @@ func (q *Queries) MarkBookingExpired(ctx context.Context, arg MarkBookingExpired
 	return err
 }
 
+const restoreBookingPromotionPricing = `-- name: RestoreBookingPromotionPricing :execrows
+UPDATE bookings
+SET subtotal_amount          = $2,
+    vat_amount               = $3,
+    total_amount             = $4,
+    original_subtotal_amount = NULL,
+    discount_amount          = 0,
+    updated_at               = $5,
+    version                  = version + 1
+WHERE id = $1
+  AND original_subtotal_amount IS NOT NULL
+`
+
+type RestoreBookingPromotionPricingParams struct {
+	ID             uuid.UUID       `json:"id"`
+	SubtotalAmount decimal.Decimal `json:"subtotal_amount"`
+	VatAmount      decimal.Decimal `json:"vat_amount"`
+	TotalAmount    decimal.Decimal `json:"total_amount"`
+	UpdatedAt      time.Time       `json:"updated_at"`
+}
+
+func (q *Queries) RestoreBookingPromotionPricing(ctx context.Context, arg RestoreBookingPromotionPricingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, restoreBookingPromotionPricing,
+		arg.ID,
+		arg.SubtotalAmount,
+		arg.VatAmount,
+		arg.TotalAmount,
+		arg.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const tryAdvisoryXactLockRoom = `-- name: TryAdvisoryXactLockRoom :one
 SELECT pg_try_advisory_xact_lock(hashtextextended($1::text, 0)) AS locked
 `
@@ -1543,7 +1638,7 @@ RETURNING
     lower(stay)::date AS check_in, upper(stay)::date AS check_out,
     adults, children, status,
     nightly_rate_snapshot, vat_rate_id, vat_rate_snapshot,
-    subtotal_amount, vat_amount, total_amount, currency,
+    original_subtotal_amount, discount_amount, subtotal_amount, vat_amount, total_amount, currency,
     special_request, expires_at, cancelled_at, cancel_reason,
     idempotency_key, created_at, updated_at, version
 `
@@ -1555,32 +1650,34 @@ type UpdateBookingStatusCancelledParams struct {
 }
 
 type UpdateBookingStatusCancelledRow struct {
-	ID                  uuid.UUID       `json:"id"`
-	ReferenceCode       string          `json:"reference_code"`
-	BookingGroupID      *uuid.UUID      `json:"booking_group_id"`
-	CustomerID          uuid.UUID       `json:"customer_id"`
-	RoomID              uuid.UUID       `json:"room_id"`
-	RoomTypeID          uuid.UUID       `json:"room_type_id"`
-	CheckIn             pgtype.Date     `json:"check_in"`
-	CheckOut            pgtype.Date     `json:"check_out"`
-	Adults              int16           `json:"adults"`
-	Children            int16           `json:"children"`
-	Status              string          `json:"status"`
-	NightlyRateSnapshot decimal.Decimal `json:"nightly_rate_snapshot"`
-	VatRateID           uuid.UUID       `json:"vat_rate_id"`
-	VatRateSnapshot     decimal.Decimal `json:"vat_rate_snapshot"`
-	SubtotalAmount      decimal.Decimal `json:"subtotal_amount"`
-	VatAmount           decimal.Decimal `json:"vat_amount"`
-	TotalAmount         decimal.Decimal `json:"total_amount"`
-	Currency            string          `json:"currency"`
-	SpecialRequest      pgtype.Text     `json:"special_request"`
-	ExpiresAt           *time.Time      `json:"expires_at"`
-	CancelledAt         *time.Time      `json:"cancelled_at"`
-	CancelReason        pgtype.Text     `json:"cancel_reason"`
-	IdempotencyKey      pgtype.Text     `json:"idempotency_key"`
-	CreatedAt           time.Time       `json:"created_at"`
-	UpdatedAt           time.Time       `json:"updated_at"`
-	Version             int32           `json:"version"`
+	ID                     uuid.UUID           `json:"id"`
+	ReferenceCode          string              `json:"reference_code"`
+	BookingGroupID         *uuid.UUID          `json:"booking_group_id"`
+	CustomerID             uuid.UUID           `json:"customer_id"`
+	RoomID                 uuid.UUID           `json:"room_id"`
+	RoomTypeID             uuid.UUID           `json:"room_type_id"`
+	CheckIn                pgtype.Date         `json:"check_in"`
+	CheckOut               pgtype.Date         `json:"check_out"`
+	Adults                 int16               `json:"adults"`
+	Children               int16               `json:"children"`
+	Status                 string              `json:"status"`
+	NightlyRateSnapshot    decimal.Decimal     `json:"nightly_rate_snapshot"`
+	VatRateID              uuid.UUID           `json:"vat_rate_id"`
+	VatRateSnapshot        decimal.Decimal     `json:"vat_rate_snapshot"`
+	OriginalSubtotalAmount decimal.NullDecimal `json:"original_subtotal_amount"`
+	DiscountAmount         decimal.Decimal     `json:"discount_amount"`
+	SubtotalAmount         decimal.Decimal     `json:"subtotal_amount"`
+	VatAmount              decimal.Decimal     `json:"vat_amount"`
+	TotalAmount            decimal.Decimal     `json:"total_amount"`
+	Currency               string              `json:"currency"`
+	SpecialRequest         pgtype.Text         `json:"special_request"`
+	ExpiresAt              *time.Time          `json:"expires_at"`
+	CancelledAt            *time.Time          `json:"cancelled_at"`
+	CancelReason           pgtype.Text         `json:"cancel_reason"`
+	IdempotencyKey         pgtype.Text         `json:"idempotency_key"`
+	CreatedAt              time.Time           `json:"created_at"`
+	UpdatedAt              time.Time           `json:"updated_at"`
+	Version                int32               `json:"version"`
 }
 
 func (q *Queries) UpdateBookingStatusCancelled(ctx context.Context, arg UpdateBookingStatusCancelledParams) (UpdateBookingStatusCancelledRow, error) {
@@ -1601,6 +1698,8 @@ func (q *Queries) UpdateBookingStatusCancelled(ctx context.Context, arg UpdateBo
 		&i.NightlyRateSnapshot,
 		&i.VatRateID,
 		&i.VatRateSnapshot,
+		&i.OriginalSubtotalAmount,
+		&i.DiscountAmount,
 		&i.SubtotalAmount,
 		&i.VatAmount,
 		&i.TotalAmount,
@@ -1630,7 +1729,7 @@ RETURNING
     lower(stay)::date AS check_in, upper(stay)::date AS check_out,
     adults, children, status,
     nightly_rate_snapshot, vat_rate_id, vat_rate_snapshot,
-    subtotal_amount, vat_amount, total_amount, currency,
+    original_subtotal_amount, discount_amount, subtotal_amount, vat_amount, total_amount, currency,
     special_request, expires_at, cancelled_at, cancel_reason,
     idempotency_key, created_at, updated_at, version
 `
@@ -1641,32 +1740,34 @@ type UpdateBookingStatusCheckedInParams struct {
 }
 
 type UpdateBookingStatusCheckedInRow struct {
-	ID                  uuid.UUID       `json:"id"`
-	ReferenceCode       string          `json:"reference_code"`
-	BookingGroupID      *uuid.UUID      `json:"booking_group_id"`
-	CustomerID          uuid.UUID       `json:"customer_id"`
-	RoomID              uuid.UUID       `json:"room_id"`
-	RoomTypeID          uuid.UUID       `json:"room_type_id"`
-	CheckIn             pgtype.Date     `json:"check_in"`
-	CheckOut            pgtype.Date     `json:"check_out"`
-	Adults              int16           `json:"adults"`
-	Children            int16           `json:"children"`
-	Status              string          `json:"status"`
-	NightlyRateSnapshot decimal.Decimal `json:"nightly_rate_snapshot"`
-	VatRateID           uuid.UUID       `json:"vat_rate_id"`
-	VatRateSnapshot     decimal.Decimal `json:"vat_rate_snapshot"`
-	SubtotalAmount      decimal.Decimal `json:"subtotal_amount"`
-	VatAmount           decimal.Decimal `json:"vat_amount"`
-	TotalAmount         decimal.Decimal `json:"total_amount"`
-	Currency            string          `json:"currency"`
-	SpecialRequest      pgtype.Text     `json:"special_request"`
-	ExpiresAt           *time.Time      `json:"expires_at"`
-	CancelledAt         *time.Time      `json:"cancelled_at"`
-	CancelReason        pgtype.Text     `json:"cancel_reason"`
-	IdempotencyKey      pgtype.Text     `json:"idempotency_key"`
-	CreatedAt           time.Time       `json:"created_at"`
-	UpdatedAt           time.Time       `json:"updated_at"`
-	Version             int32           `json:"version"`
+	ID                     uuid.UUID           `json:"id"`
+	ReferenceCode          string              `json:"reference_code"`
+	BookingGroupID         *uuid.UUID          `json:"booking_group_id"`
+	CustomerID             uuid.UUID           `json:"customer_id"`
+	RoomID                 uuid.UUID           `json:"room_id"`
+	RoomTypeID             uuid.UUID           `json:"room_type_id"`
+	CheckIn                pgtype.Date         `json:"check_in"`
+	CheckOut               pgtype.Date         `json:"check_out"`
+	Adults                 int16               `json:"adults"`
+	Children               int16               `json:"children"`
+	Status                 string              `json:"status"`
+	NightlyRateSnapshot    decimal.Decimal     `json:"nightly_rate_snapshot"`
+	VatRateID              uuid.UUID           `json:"vat_rate_id"`
+	VatRateSnapshot        decimal.Decimal     `json:"vat_rate_snapshot"`
+	OriginalSubtotalAmount decimal.NullDecimal `json:"original_subtotal_amount"`
+	DiscountAmount         decimal.Decimal     `json:"discount_amount"`
+	SubtotalAmount         decimal.Decimal     `json:"subtotal_amount"`
+	VatAmount              decimal.Decimal     `json:"vat_amount"`
+	TotalAmount            decimal.Decimal     `json:"total_amount"`
+	Currency               string              `json:"currency"`
+	SpecialRequest         pgtype.Text         `json:"special_request"`
+	ExpiresAt              *time.Time          `json:"expires_at"`
+	CancelledAt            *time.Time          `json:"cancelled_at"`
+	CancelReason           pgtype.Text         `json:"cancel_reason"`
+	IdempotencyKey         pgtype.Text         `json:"idempotency_key"`
+	CreatedAt              time.Time           `json:"created_at"`
+	UpdatedAt              time.Time           `json:"updated_at"`
+	Version                int32               `json:"version"`
 }
 
 func (q *Queries) UpdateBookingStatusCheckedIn(ctx context.Context, arg UpdateBookingStatusCheckedInParams) (UpdateBookingStatusCheckedInRow, error) {
@@ -1687,6 +1788,8 @@ func (q *Queries) UpdateBookingStatusCheckedIn(ctx context.Context, arg UpdateBo
 		&i.NightlyRateSnapshot,
 		&i.VatRateID,
 		&i.VatRateSnapshot,
+		&i.OriginalSubtotalAmount,
+		&i.DiscountAmount,
 		&i.SubtotalAmount,
 		&i.VatAmount,
 		&i.TotalAmount,
@@ -1715,7 +1818,7 @@ RETURNING
     lower(stay)::date AS check_in, upper(stay)::date AS check_out,
     adults, children, status,
     nightly_rate_snapshot, vat_rate_id, vat_rate_snapshot,
-    subtotal_amount, vat_amount, total_amount, currency,
+    original_subtotal_amount, discount_amount, subtotal_amount, vat_amount, total_amount, currency,
     special_request, expires_at, cancelled_at, cancel_reason,
     idempotency_key, created_at, updated_at, version
 `
@@ -1726,32 +1829,34 @@ type UpdateBookingStatusCheckedOutParams struct {
 }
 
 type UpdateBookingStatusCheckedOutRow struct {
-	ID                  uuid.UUID       `json:"id"`
-	ReferenceCode       string          `json:"reference_code"`
-	BookingGroupID      *uuid.UUID      `json:"booking_group_id"`
-	CustomerID          uuid.UUID       `json:"customer_id"`
-	RoomID              uuid.UUID       `json:"room_id"`
-	RoomTypeID          uuid.UUID       `json:"room_type_id"`
-	CheckIn             pgtype.Date     `json:"check_in"`
-	CheckOut            pgtype.Date     `json:"check_out"`
-	Adults              int16           `json:"adults"`
-	Children            int16           `json:"children"`
-	Status              string          `json:"status"`
-	NightlyRateSnapshot decimal.Decimal `json:"nightly_rate_snapshot"`
-	VatRateID           uuid.UUID       `json:"vat_rate_id"`
-	VatRateSnapshot     decimal.Decimal `json:"vat_rate_snapshot"`
-	SubtotalAmount      decimal.Decimal `json:"subtotal_amount"`
-	VatAmount           decimal.Decimal `json:"vat_amount"`
-	TotalAmount         decimal.Decimal `json:"total_amount"`
-	Currency            string          `json:"currency"`
-	SpecialRequest      pgtype.Text     `json:"special_request"`
-	ExpiresAt           *time.Time      `json:"expires_at"`
-	CancelledAt         *time.Time      `json:"cancelled_at"`
-	CancelReason        pgtype.Text     `json:"cancel_reason"`
-	IdempotencyKey      pgtype.Text     `json:"idempotency_key"`
-	CreatedAt           time.Time       `json:"created_at"`
-	UpdatedAt           time.Time       `json:"updated_at"`
-	Version             int32           `json:"version"`
+	ID                     uuid.UUID           `json:"id"`
+	ReferenceCode          string              `json:"reference_code"`
+	BookingGroupID         *uuid.UUID          `json:"booking_group_id"`
+	CustomerID             uuid.UUID           `json:"customer_id"`
+	RoomID                 uuid.UUID           `json:"room_id"`
+	RoomTypeID             uuid.UUID           `json:"room_type_id"`
+	CheckIn                pgtype.Date         `json:"check_in"`
+	CheckOut               pgtype.Date         `json:"check_out"`
+	Adults                 int16               `json:"adults"`
+	Children               int16               `json:"children"`
+	Status                 string              `json:"status"`
+	NightlyRateSnapshot    decimal.Decimal     `json:"nightly_rate_snapshot"`
+	VatRateID              uuid.UUID           `json:"vat_rate_id"`
+	VatRateSnapshot        decimal.Decimal     `json:"vat_rate_snapshot"`
+	OriginalSubtotalAmount decimal.NullDecimal `json:"original_subtotal_amount"`
+	DiscountAmount         decimal.Decimal     `json:"discount_amount"`
+	SubtotalAmount         decimal.Decimal     `json:"subtotal_amount"`
+	VatAmount              decimal.Decimal     `json:"vat_amount"`
+	TotalAmount            decimal.Decimal     `json:"total_amount"`
+	Currency               string              `json:"currency"`
+	SpecialRequest         pgtype.Text         `json:"special_request"`
+	ExpiresAt              *time.Time          `json:"expires_at"`
+	CancelledAt            *time.Time          `json:"cancelled_at"`
+	CancelReason           pgtype.Text         `json:"cancel_reason"`
+	IdempotencyKey         pgtype.Text         `json:"idempotency_key"`
+	CreatedAt              time.Time           `json:"created_at"`
+	UpdatedAt              time.Time           `json:"updated_at"`
+	Version                int32               `json:"version"`
 }
 
 func (q *Queries) UpdateBookingStatusCheckedOut(ctx context.Context, arg UpdateBookingStatusCheckedOutParams) (UpdateBookingStatusCheckedOutRow, error) {
@@ -1772,6 +1877,8 @@ func (q *Queries) UpdateBookingStatusCheckedOut(ctx context.Context, arg UpdateB
 		&i.NightlyRateSnapshot,
 		&i.VatRateID,
 		&i.VatRateSnapshot,
+		&i.OriginalSubtotalAmount,
+		&i.DiscountAmount,
 		&i.SubtotalAmount,
 		&i.VatAmount,
 		&i.TotalAmount,
@@ -1801,7 +1908,7 @@ RETURNING
     lower(stay)::date AS check_in, upper(stay)::date AS check_out,
     adults, children, status,
     nightly_rate_snapshot, vat_rate_id, vat_rate_snapshot,
-    subtotal_amount, vat_amount, total_amount, currency,
+    original_subtotal_amount, discount_amount, subtotal_amount, vat_amount, total_amount, currency,
     special_request, expires_at, cancelled_at, cancel_reason,
     idempotency_key, created_at, updated_at, version
 `
@@ -1812,32 +1919,34 @@ type UpdateBookingStatusConfirmedParams struct {
 }
 
 type UpdateBookingStatusConfirmedRow struct {
-	ID                  uuid.UUID       `json:"id"`
-	ReferenceCode       string          `json:"reference_code"`
-	BookingGroupID      *uuid.UUID      `json:"booking_group_id"`
-	CustomerID          uuid.UUID       `json:"customer_id"`
-	RoomID              uuid.UUID       `json:"room_id"`
-	RoomTypeID          uuid.UUID       `json:"room_type_id"`
-	CheckIn             pgtype.Date     `json:"check_in"`
-	CheckOut            pgtype.Date     `json:"check_out"`
-	Adults              int16           `json:"adults"`
-	Children            int16           `json:"children"`
-	Status              string          `json:"status"`
-	NightlyRateSnapshot decimal.Decimal `json:"nightly_rate_snapshot"`
-	VatRateID           uuid.UUID       `json:"vat_rate_id"`
-	VatRateSnapshot     decimal.Decimal `json:"vat_rate_snapshot"`
-	SubtotalAmount      decimal.Decimal `json:"subtotal_amount"`
-	VatAmount           decimal.Decimal `json:"vat_amount"`
-	TotalAmount         decimal.Decimal `json:"total_amount"`
-	Currency            string          `json:"currency"`
-	SpecialRequest      pgtype.Text     `json:"special_request"`
-	ExpiresAt           *time.Time      `json:"expires_at"`
-	CancelledAt         *time.Time      `json:"cancelled_at"`
-	CancelReason        pgtype.Text     `json:"cancel_reason"`
-	IdempotencyKey      pgtype.Text     `json:"idempotency_key"`
-	CreatedAt           time.Time       `json:"created_at"`
-	UpdatedAt           time.Time       `json:"updated_at"`
-	Version             int32           `json:"version"`
+	ID                     uuid.UUID           `json:"id"`
+	ReferenceCode          string              `json:"reference_code"`
+	BookingGroupID         *uuid.UUID          `json:"booking_group_id"`
+	CustomerID             uuid.UUID           `json:"customer_id"`
+	RoomID                 uuid.UUID           `json:"room_id"`
+	RoomTypeID             uuid.UUID           `json:"room_type_id"`
+	CheckIn                pgtype.Date         `json:"check_in"`
+	CheckOut               pgtype.Date         `json:"check_out"`
+	Adults                 int16               `json:"adults"`
+	Children               int16               `json:"children"`
+	Status                 string              `json:"status"`
+	NightlyRateSnapshot    decimal.Decimal     `json:"nightly_rate_snapshot"`
+	VatRateID              uuid.UUID           `json:"vat_rate_id"`
+	VatRateSnapshot        decimal.Decimal     `json:"vat_rate_snapshot"`
+	OriginalSubtotalAmount decimal.NullDecimal `json:"original_subtotal_amount"`
+	DiscountAmount         decimal.Decimal     `json:"discount_amount"`
+	SubtotalAmount         decimal.Decimal     `json:"subtotal_amount"`
+	VatAmount              decimal.Decimal     `json:"vat_amount"`
+	TotalAmount            decimal.Decimal     `json:"total_amount"`
+	Currency               string              `json:"currency"`
+	SpecialRequest         pgtype.Text         `json:"special_request"`
+	ExpiresAt              *time.Time          `json:"expires_at"`
+	CancelledAt            *time.Time          `json:"cancelled_at"`
+	CancelReason           pgtype.Text         `json:"cancel_reason"`
+	IdempotencyKey         pgtype.Text         `json:"idempotency_key"`
+	CreatedAt              time.Time           `json:"created_at"`
+	UpdatedAt              time.Time           `json:"updated_at"`
+	Version                int32               `json:"version"`
 }
 
 func (q *Queries) UpdateBookingStatusConfirmed(ctx context.Context, arg UpdateBookingStatusConfirmedParams) (UpdateBookingStatusConfirmedRow, error) {
@@ -1858,6 +1967,8 @@ func (q *Queries) UpdateBookingStatusConfirmed(ctx context.Context, arg UpdateBo
 		&i.NightlyRateSnapshot,
 		&i.VatRateID,
 		&i.VatRateSnapshot,
+		&i.OriginalSubtotalAmount,
+		&i.DiscountAmount,
 		&i.SubtotalAmount,
 		&i.VatAmount,
 		&i.TotalAmount,

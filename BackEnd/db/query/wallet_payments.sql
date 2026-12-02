@@ -84,25 +84,26 @@ INSERT INTO payment_intents (
     expires_at,
     idempotency_key,
     created_at,
-    updated_at
+    updated_at,
+    promotion_application_id
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14
 )
-RETURNING id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version;
+RETURNING id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version, promotion_application_id, failure_code;
 
 -- name: GetPaymentIntentByIDForUpdate :one
-SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version, promotion_application_id, failure_code
 FROM payment_intents
 WHERE id = $1
 FOR UPDATE;
 
 -- name: GetPaymentIntentByCustomerIdempotencyKey :one
-SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version, promotion_application_id, failure_code
 FROM payment_intents
 WHERE customer_id = $1 AND idempotency_key = $2;
 
 -- name: FindActivePaymentIntentsByBookingOrGroupForUpdate :many
-SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version, promotion_application_id, failure_code
 FROM payment_intents
 WHERE status = 'awaiting_bank_transfer'
   AND (
@@ -113,7 +114,7 @@ ORDER BY id ASC
 FOR UPDATE;
 
 -- name: ClaimExpiredPaymentIntents :many
-SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version, promotion_application_id, failure_code
 FROM payment_intents
 WHERE status = 'awaiting_bank_transfer'
   AND expires_at <= $1
@@ -127,7 +128,7 @@ SET status     = $2,
     updated_at = $3,
     version    = version + 1
 WHERE id = $1
-RETURNING id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version;
+RETURNING id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version, promotion_application_id, failure_code;
 
 -- name: InsertWalletHold :one
 INSERT INTO wallet_holds (
@@ -185,7 +186,7 @@ WHERE booking_id = $1
 ORDER BY settled_at ASC, id ASC;
 
 -- name: GetPaymentIntentByBankReferenceForUpdate :one
-SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version, promotion_application_id, failure_code
 FROM payment_intents
 WHERE bank_reference = $1
 FOR UPDATE;
@@ -207,10 +208,10 @@ INSERT INTO bank_receipts (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
 )
 ON CONFLICT (provider_tx_id) DO NOTHING
-RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note;
+RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note, matched_topup_intent_id;
 
 -- name: GetBankReceiptByProviderTxID :one
-SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note, matched_topup_intent_id
 FROM bank_receipts
 WHERE provider_tx_id = $1;
 
@@ -220,10 +221,10 @@ SET status                    = $2,
     matched_payment_intent_id = $3,
     credited_customer_id      = $4
 WHERE id = $1
-RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note;
+RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note, matched_topup_intent_id;
 
 -- name: GetBankReceiptByIDForUpdate :one
-SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note, matched_topup_intent_id
 FROM bank_receipts
 WHERE id = $1
 FOR UPDATE;
@@ -236,10 +237,10 @@ SET status               = 'reconciled',
     reconciled_at        = $4,
     reconcile_note       = $5
 WHERE id = $1
-RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note;
+RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note, matched_topup_intent_id;
 
 -- name: ListBankReceipts :many
-SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note, matched_topup_intent_id
 FROM bank_receipts
 WHERE (sqlc.narg(status)::varchar IS NULL OR status = sqlc.narg(status))
   AND (sqlc.narg(from_at)::timestamptz IS NULL OR received_at >= sqlc.narg(from_at))
@@ -282,3 +283,12 @@ RETURNING id, booking_id, customer_id, wallet_ledger_entry_id, amount, reason, t
 SELECT id, booking_id, customer_id, wallet_ledger_entry_id, amount, reason, trigger_type, idempotency_key, created_by, created_at
 FROM refunds
 WHERE idempotency_key = $1;
+
+-- name: FailPaymentIntent :one
+UPDATE payment_intents
+SET status       = 'failed',
+    failure_code = $2,
+    updated_at   = $3,
+    version      = version + 1
+WHERE id = $1
+RETURNING id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version, promotion_application_id, failure_code;

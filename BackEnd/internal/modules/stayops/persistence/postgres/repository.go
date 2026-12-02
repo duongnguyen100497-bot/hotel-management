@@ -185,6 +185,7 @@ func (r *Repository) InsertInvoice(ctx context.Context, inv domain.Invoice) (dom
 		IssuedAt:           inv.IssuedAt,
 		PaidAt:             inv.PaidAt,
 		CreatedAt:          inv.CreatedAt,
+		DiscountAmount:     inv.DiscountAmount,
 	})
 	if err != nil {
 		if db.IsUniqueViolation(err) {
@@ -210,6 +211,7 @@ func (r *Repository) InsertInvoiceLine(ctx context.Context, line domain.InvoiceL
 		VatAmount:            line.VatAmount,
 		LineTotal:            line.LineTotal,
 		ServiceConsumptionID: line.ServiceConsumptionID,
+		DiscountAmount:       line.DiscountAmount,
 	})
 	if err != nil {
 		return domain.InvoiceLine{}, db.MapPgError(err)
@@ -239,6 +241,7 @@ func mapInvoice(i sqlcgen.Invoice) domain.Invoice {
 		CustomerID:         i.CustomerID,
 		Currency:           i.Currency,
 		SubtotalAmount:     i.SubtotalAmount,
+		DiscountAmount:     i.DiscountAmount,
 		VatAmount:          i.VatAmount,
 		TotalAmount:        i.TotalAmount,
 		AlreadyPaidAmount:  i.AlreadyPaidAmount,
@@ -263,6 +266,7 @@ func mapInvoiceLine(l sqlcgen.InvoiceLine) domain.InvoiceLine {
 		UnitPrice:            l.UnitPrice,
 		VatRate:              l.VatRate,
 		SubtotalAmount:       l.SubtotalAmount,
+		DiscountAmount:       l.DiscountAmount,
 		VatAmount:            l.VatAmount,
 		LineTotal:            l.LineTotal,
 		ServiceConsumptionID: l.ServiceConsumptionID,

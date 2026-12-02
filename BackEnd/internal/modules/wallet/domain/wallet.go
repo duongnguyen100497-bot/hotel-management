@@ -157,8 +157,10 @@ type PaymentIntent struct {
 	Currency         string              `json:"currency"`
 	BankReference    string              `json:"bankReference,omitempty"`
 	ReceivingAccount string              `json:"receivingAccount,omitempty"`
-	Status           PaymentIntentStatus `json:"status"`
-	ExpiresAt        time.Time           `json:"expiresAt"`
+	Status                 PaymentIntentStatus `json:"status"`
+	PromotionApplicationID *uuid.UUID          `json:"promotionApplicationId,omitempty"`
+	FailureCode            string              `json:"failureCode,omitempty"`
+	ExpiresAt              time.Time           `json:"expiresAt"`
 	IdempotencyKey   string              `json:"idempotencyKey"`
 	CreatedAt        time.Time           `json:"createdAt"`
 	UpdatedAt        time.Time           `json:"updatedAt"`

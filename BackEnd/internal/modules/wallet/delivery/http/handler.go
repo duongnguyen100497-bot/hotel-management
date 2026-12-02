@@ -49,6 +49,7 @@ func (h *Handler) RegisterRoutes(api *gin.RouterGroup, authMiddleware gin.Handle
 		authed.POST("/wallet/topup-intents/:id/cancel", h.handleCancelTopupIntent)
 		authed.POST("/payment-intents", h.handleCreatePaymentIntent)
 		authed.GET("/payment-intents/active", h.handleGetActivePaymentIntent)
+		authed.GET("/payment-intents/:id", h.handleGetPaymentIntent)
 		authed.POST("/payment-intents/:id/cancel", h.handleCancelPaymentIntent)
 		authed.GET("/admin/bank-receipts", h.handleListBankReceipts)
 		authed.POST("/admin/bank-receipts/:id/reconcile", h.handleReconcileBankReceipt)
@@ -402,6 +403,30 @@ func (h *Handler) handleGetActivePaymentIntent(c *gin.Context) {
 		return
 	}
 	platformhttp.WriteJSON(c, http.StatusOK, gin.H{"intent": intent})
+}
+
+func (h *Handler) handleGetPaymentIntent(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+
+	intentID, err := uuid.Parse(strings.TrimSpace(c.Param("id")))
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid payment intent id", apperror.FieldError{
+			Field:   "id",
+			Message: "must be a valid UUID",
+		}))
+		return
+	}
+
+	intent, err := h.service.GetPaymentIntent(c.Request.Context(), actor, intentID)
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, intent)
 }
 
 func (h *Handler) handleCancelPaymentIntent(c *gin.Context) {

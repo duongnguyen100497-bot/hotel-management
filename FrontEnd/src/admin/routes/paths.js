@@ -14,6 +14,7 @@ export const ROUTES = {
   CUSTOMERS: admin('/customers'),
   CHECK_IN_OUT: admin('/check-in-out'),
   SERVICES: admin('/services'),
+  PROMOTIONS: admin('/promotions'),
   INVOICES: admin('/invoices'),
   REPORTS: admin('/reports'),
   EMPLOYEES: admin('/employees'),

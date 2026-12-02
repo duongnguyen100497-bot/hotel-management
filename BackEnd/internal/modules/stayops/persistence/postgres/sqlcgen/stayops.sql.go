@@ -28,7 +28,7 @@ func (q *Queries) CountOccupiedStaysAt(ctx context.Context, checkedInAt time.Tim
 }
 
 const getInvoiceByID = `-- name: GetInvoiceByID :one
-SELECT id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version
+SELECT id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version, discount_amount
 FROM invoices
 WHERE id = $1
 `
@@ -54,12 +54,13 @@ func (q *Queries) GetInvoiceByID(ctx context.Context, id uuid.UUID) (Invoice, er
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Version,
+		&i.DiscountAmount,
 	)
 	return i, err
 }
 
 const getInvoiceByIDForUpdate = `-- name: GetInvoiceByIDForUpdate :one
-SELECT id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version
+SELECT id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version, discount_amount
 FROM invoices
 WHERE id = $1
 FOR UPDATE
@@ -86,6 +87,7 @@ func (q *Queries) GetInvoiceByIDForUpdate(ctx context.Context, id uuid.UUID) (In
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Version,
+		&i.DiscountAmount,
 	)
 	return i, err
 }
@@ -236,11 +238,12 @@ INSERT INTO invoices (
     paid_at,
     created_at,
     updated_at,
-    version
+    version,
+    discount_amount
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, 1
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, 1, $16
 )
-RETURNING id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version
+RETURNING id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version, discount_amount
 `
 
 type InsertInvoiceParams struct {
@@ -259,6 +262,7 @@ type InsertInvoiceParams struct {
 	IssuedAt           time.Time       `json:"issued_at"`
 	PaidAt             *time.Time      `json:"paid_at"`
 	CreatedAt          time.Time       `json:"created_at"`
+	DiscountAmount     decimal.Decimal `json:"discount_amount"`
 }
 
 func (q *Queries) InsertInvoice(ctx context.Context, arg InsertInvoiceParams) (Invoice, error) {
@@ -278,6 +282,7 @@ func (q *Queries) InsertInvoice(ctx context.Context, arg InsertInvoiceParams) (I
 		arg.IssuedAt,
 		arg.PaidAt,
 		arg.CreatedAt,
+		arg.DiscountAmount,
 	)
 	var i Invoice
 	err := row.Scan(
@@ -298,6 +303,7 @@ func (q *Queries) InsertInvoice(ctx context.Context, arg InsertInvoiceParams) (I
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Version,
+		&i.DiscountAmount,
 	)
 	return i, err
 }
@@ -315,11 +321,12 @@ INSERT INTO invoice_lines (
     subtotal_amount,
     vat_amount,
     line_total,
-    service_consumption_id
+    service_consumption_id,
+    discount_amount
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
 )
-RETURNING id, invoice_id, line_no, line_type, description, quantity, unit_price, vat_rate, subtotal_amount, vat_amount, line_total, service_consumption_id
+RETURNING id, invoice_id, line_no, line_type, description, quantity, unit_price, vat_rate, subtotal_amount, vat_amount, line_total, service_consumption_id, discount_amount
 `
 
 type InsertInvoiceLineParams struct {
@@ -335,6 +342,7 @@ type InsertInvoiceLineParams struct {
 	VatAmount            decimal.Decimal `json:"vat_amount"`
 	LineTotal            decimal.Decimal `json:"line_total"`
 	ServiceConsumptionID *uuid.UUID      `json:"service_consumption_id"`
+	DiscountAmount       decimal.Decimal `json:"discount_amount"`
 }
 
 func (q *Queries) InsertInvoiceLine(ctx context.Context, arg InsertInvoiceLineParams) (InvoiceLine, error) {
@@ -351,6 +359,7 @@ func (q *Queries) InsertInvoiceLine(ctx context.Context, arg InsertInvoiceLinePa
 		arg.VatAmount,
 		arg.LineTotal,
 		arg.ServiceConsumptionID,
+		arg.DiscountAmount,
 	)
 	var i InvoiceLine
 	err := row.Scan(
@@ -366,6 +375,7 @@ func (q *Queries) InsertInvoiceLine(ctx context.Context, arg InsertInvoiceLinePa
 		&i.VatAmount,
 		&i.LineTotal,
 		&i.ServiceConsumptionID,
+		&i.DiscountAmount,
 	)
 	return i, err
 }
@@ -569,7 +579,7 @@ func (q *Queries) InsertStayServiceConsumption(ctx context.Context, arg InsertSt
 }
 
 const listInvoiceLinesByInvoiceID = `-- name: ListInvoiceLinesByInvoiceID :many
-SELECT id, invoice_id, line_no, line_type, description, quantity, unit_price, vat_rate, subtotal_amount, vat_amount, line_total, service_consumption_id
+SELECT id, invoice_id, line_no, line_type, description, quantity, unit_price, vat_rate, subtotal_amount, vat_amount, line_total, service_consumption_id, discount_amount
 FROM invoice_lines
 WHERE invoice_id = $1
 ORDER BY line_no ASC
@@ -597,6 +607,7 @@ func (q *Queries) ListInvoiceLinesByInvoiceID(ctx context.Context, invoiceID uui
 			&i.VatAmount,
 			&i.LineTotal,
 			&i.ServiceConsumptionID,
+			&i.DiscountAmount,
 		); err != nil {
 			return nil, err
 		}
@@ -800,7 +811,7 @@ SET already_paid_amount = $2,
     updated_at = $6,
     version = version + 1
 WHERE id = $1
-RETURNING id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version
+RETURNING id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version, discount_amount
 `
 
 type UpdateInvoicePaymentTotalsParams struct {
@@ -840,6 +851,7 @@ func (q *Queries) UpdateInvoicePaymentTotals(ctx context.Context, arg UpdateInvo
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Version,
+		&i.DiscountAmount,
 	)
 	return i, err
 }

@@ -41,6 +41,8 @@ func (h *Handler) RegisterRoutes(api *gin.RouterGroup, authMiddleware gin.Handle
 
 	secured.POST("/bookings/:id/check-in", rbacapp.RequirePermission(h.authorizer, "stay.check_in"), h.handleCheckIn)
 	secured.POST("/bookings/:id/check-out", rbacapp.RequirePermission(h.authorizer, "stay.check_out"), h.handleCheckOut)
+	secured.POST("/stays/:stayId/checkout", rbacapp.RequirePermission(h.authorizer, "stay.check_out"), h.handleCheckOutByStay)
+	secured.POST("/stays/:stayId/checkout/preview-promotion", rbacapp.RequirePermission(h.authorizer, "stay.check_out"), h.handlePreviewCheckoutPromotion)
 	secured.POST("/stays/:stayId/services", rbacapp.RequirePermission(h.authorizer, "stay.service.manage"), h.handleAddStayService)
 	secured.GET("/stays/:stayId/services", h.handleListStayServices)
 
@@ -90,7 +92,12 @@ func (h *Handler) handleCheckIn(c *gin.Context) {
 }
 
 type checkOutRequest struct {
-	Note string `json:"note"`
+	Note                 string `json:"note"`
+	ServicePromotionCode string `json:"servicePromotionCode,omitempty"`
+}
+
+type previewPromotionRequest struct {
+	Code string `json:"code"`
 }
 
 func (h *Handler) handleCheckOut(c *gin.Context) {
@@ -118,9 +125,66 @@ func (h *Handler) handleCheckOut(c *gin.Context) {
 	}
 
 	res, err := h.svc.CheckOut(c.Request.Context(), actor, stayopsapp.CheckOutParams{
-		BookingID: bookingID,
-		Note:      req.Note,
+		BookingID:            bookingID,
+		Note:                 req.Note,
+		ServicePromotionCode: req.ServicePromotionCode,
 	})
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, gin.H{"data": res})
+}
+
+func (h *Handler) handleCheckOutByStay(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+	stayID, err := uuid.Parse(c.Param("stayId"))
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid stay id", apperror.FieldError{
+			Field:   "stayId",
+			Message: "must be a valid UUID",
+		}))
+		return
+	}
+	var req checkOutRequest
+	if c.Request.Body != nil && c.Request.ContentLength != 0 {
+		if err := platformhttp.DecodeJSON(c, &req); err != nil && !errors.Is(err, io.EOF) {
+			platformhttp.WriteError(c, err)
+			return
+		}
+	}
+	res, err := h.svc.CheckOutByStayID(c.Request.Context(), actor, stayID, req.Note, req.ServicePromotionCode)
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, gin.H{"data": res})
+}
+
+func (h *Handler) handlePreviewCheckoutPromotion(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+	stayID, err := uuid.Parse(c.Param("stayId"))
+	if err != nil {
+		platformhttp.WriteError(c, apperror.Validation("invalid stay id", apperror.FieldError{
+			Field:   "stayId",
+			Message: "must be a valid UUID",
+		}))
+		return
+	}
+	var req previewPromotionRequest
+	if err := platformhttp.DecodeJSON(c, &req); err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	res, err := h.svc.PreviewCheckoutPromotion(c.Request.Context(), actor, stayID, req.Code)
 	if err != nil {
 		platformhttp.WriteError(c, err)
 		return

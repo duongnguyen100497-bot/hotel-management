@@ -14,12 +14,20 @@ const (
 	CodeMethodNotAllowed   = "method_not_allowed"
 	CodeConflict                  = "conflict"
 	CodeVersionConflict           = "version_conflict"
-	CodeInsufficientWalletBalance = "insufficient_wallet_balance"
-	CodeRefundExceedsSettled      = "refund_exceeds_settled"
-	CodePayloadTooLarge    = "payload_too_large"
-	CodeRateLimited        = "rate_limited"
-	CodeServiceUnavailable = "service_unavailable"
-	CodeInternalError      = "internal_error"
+	CodeInsufficientWalletBalance        = "insufficient_wallet_balance"
+	CodeRefundExceedsSettled             = "refund_exceeds_settled"
+	CodePromotionNotFound                = "PROMOTION_NOT_FOUND"
+	CodePromotionInvalidForContext       = "PROMOTION_INVALID_FOR_CONTEXT"
+	CodePromotionExpired                 = "PROMOTION_EXPIRED"
+	CodePromotionExhausted               = "PROMOTION_EXHAUSTED"
+	CodePromotionCustomerLimit           = "PROMOTION_CUSTOMER_LIMIT"
+	CodePromotionScopeConflict           = "PROMOTION_SCOPE_CONFLICT"
+	CodePromotionPaymentSourceNotAllowed = "PROMOTION_PAYMENT_SOURCE_NOT_ALLOWED"
+	CodePaymentNotRequired               = "PAYMENT_NOT_REQUIRED"
+	CodePayloadTooLarge                  = "payload_too_large"
+	CodeRateLimited                      = "rate_limited"
+	CodeServiceUnavailable               = "service_unavailable"
+	CodeInternalError                    = "internal_error"
 )
 
 // FieldError describes a validation failure on a specific request field.
@@ -28,13 +36,21 @@ type FieldError struct {
 	Message string `json:"message"`
 }
 
+// Violation describes a business-rule constraint violation (e.g. promotion rule check).
+type Violation struct {
+	Rule    string `json:"rule"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
 // Error represents a domain or application error with a stable machine-readable code.
 // It has zero HTTP or database dependencies so domain packages can safely use it.
 type Error struct {
-	Code    string
-	Message string
-	Fields  []FieldError
-	Cause   error
+	Code       string
+	Message    string
+	Fields     []FieldError
+	Violations []Violation
+	Cause      error
 }
 
 func (e *Error) Error() string {
@@ -160,4 +176,60 @@ func Internal(cause error) *Error {
 		Message: "internal server error",
 		Cause:   cause,
 	}
+}
+
+func PromotionNotFound(message string) *Error {
+	if message == "" {
+		message = "promotion code not found"
+	}
+	return &Error{Code: CodePromotionNotFound, Message: message}
+}
+
+func PromotionInvalidForContext(message string, violations ...Violation) *Error {
+	if message == "" {
+		message = "promotion code is not valid for this context"
+	}
+	return &Error{Code: CodePromotionInvalidForContext, Message: message, Violations: violations}
+}
+
+func PromotionExpired(message string) *Error {
+	if message == "" {
+		message = "promotion code has expired or is not yet active"
+	}
+	return &Error{Code: CodePromotionExpired, Message: message}
+}
+
+func PromotionExhausted(message string) *Error {
+	if message == "" {
+		message = "promotion code has reached its usage limit"
+	}
+	return &Error{Code: CodePromotionExhausted, Message: message}
+}
+
+func PromotionCustomerLimit(message string) *Error {
+	if message == "" {
+		message = "customer has reached the usage limit for this promotion code"
+	}
+	return &Error{Code: CodePromotionCustomerLimit, Message: message}
+}
+
+func PromotionScopeConflict(message string) *Error {
+	if message == "" {
+		message = "a promotion code with the same scope is already applied"
+	}
+	return &Error{Code: CodePromotionScopeConflict, Message: message}
+}
+
+func PromotionPaymentSourceNotAllowed(message string, violations ...Violation) *Error {
+	if message == "" {
+		message = "selected payment source is not allowed for this promotion code"
+	}
+	return &Error{Code: CodePromotionPaymentSourceNotAllowed, Message: message, Violations: violations}
+}
+
+func PaymentNotRequired(message string) *Error {
+	if message == "" {
+		message = "total payable amount is 0; use confirm-free endpoint instead"
+	}
+	return &Error{Code: CodePaymentNotRequired, Message: message}
 }

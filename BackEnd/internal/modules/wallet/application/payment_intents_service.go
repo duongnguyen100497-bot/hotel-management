@@ -13,6 +13,7 @@ import (
 	"github.com/shopspring/decimal"
 	auditapp "github.com/trandinh0506/hotel-management/backend/internal/modules/audit/application"
 	bookingapp "github.com/trandinh0506/hotel-management/backend/internal/modules/booking/application"
+	promotionapp "github.com/trandinh0506/hotel-management/backend/internal/modules/promotion/application"
 	"github.com/trandinh0506/hotel-management/backend/internal/modules/wallet/domain"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/apperror"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/auth"
@@ -141,8 +142,11 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, actor auth.Principal,
 			}
 		}
 
-		if len(pendingChildren) == 0 || !totalAmount.GreaterThan(decimal.Zero) {
+		if len(pendingChildren) == 0 {
 			return apperror.Conflict("no pending payable bookings found for target")
+		}
+		if totalAmount.IsZero() {
+			return apperror.PaymentNotRequired("total payable amount is 0; use confirm-free endpoint instead")
 		}
 		if params.WalletAmount.GreaterThan(totalAmount) {
 			return apperror.Validation("walletAmount exceeds total payable amount", apperror.FieldError{
@@ -152,6 +156,20 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, actor auth.Principal,
 		}
 
 		bankAmount := totalAmount.Sub(params.WalletAmount)
+		paymentSources := buildPaymentSources(params.WalletAmount, bankAmount)
+
+		var promoAppID *uuid.UUID
+		if s.promotions != nil {
+			app, err := s.promotions.ValidateRoomPromotionForPayment(txCtx, target, paymentSources, now)
+			if err != nil {
+				return err
+			}
+			if app != nil {
+				idCopy := app.ID
+				promoAppID = &idCopy
+			}
+		}
+
 		expiresAt := now.Add(defaultPaymentIntentTTL)
 		if earliestExpiry != nil && earliestExpiry.Before(expiresAt) {
 			expiresAt = *earliestExpiry
@@ -173,18 +191,19 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, actor auth.Principal,
 			}
 
 			intent, err := s.repo.InsertPaymentIntent(txCtx, domain.PaymentIntent{
-				ID:             intentID,
-				CustomerID:     target.CustomerID,
-				BookingID:      target.BookingID,
-				BookingGroupID: target.BookingGroupID,
-				TotalAmount:    totalAmount,
-				WalletAmount:   totalAmount,
-				BankAmount:     decimal.Zero,
-				Currency:       target.Currency,
-				Status:         domain.PaymentIntentStatusPaid,
-				ExpiresAt:      expiresAt,
-				IdempotencyKey: rawKey,
-				CreatedAt:      now,
+				ID:                     intentID,
+				CustomerID:             target.CustomerID,
+				BookingID:              target.BookingID,
+				BookingGroupID:         target.BookingGroupID,
+				TotalAmount:            totalAmount,
+				WalletAmount:           totalAmount,
+				BankAmount:             decimal.Zero,
+				Currency:               target.Currency,
+				Status:                 domain.PaymentIntentStatusPaid,
+				PromotionApplicationID: promoAppID,
+				ExpiresAt:              expiresAt,
+				IdempotencyKey:         rawKey,
+				CreatedAt:              now,
 			})
 			if err != nil {
 				return err
@@ -238,6 +257,15 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, actor auth.Principal,
 				return err
 			}
 
+			// Consume promotion slot LAST to keep the hot promotion_codes row lock shortest.
+			// On exhaustion / customer limit / expiry, returning error rolls back the entire TX
+			// (wallet is untouched, booking stays pending) and post-TX releases the promo & restores price.
+			if s.promotions != nil && promoAppID != nil {
+				if _, err := s.promotions.ConsumeRoomPromotionLocked(txCtx, target, paymentSources, now); err != nil {
+					return err
+				}
+			}
+
 			if s.audit != nil {
 				iid := intent.ID
 				if err := s.audit.Record(txCtx, auditapp.AuditEntry{
@@ -269,19 +297,20 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, actor auth.Principal,
 		}
 
 		intent, err := s.repo.InsertPaymentIntent(txCtx, domain.PaymentIntent{
-			ID:             intentID,
-			CustomerID:     target.CustomerID,
-			BookingID:      target.BookingID,
-			BookingGroupID: target.BookingGroupID,
-			TotalAmount:    totalAmount,
-			WalletAmount:   params.WalletAmount,
-			BankAmount:     bankAmount,
-			Currency:       target.Currency,
-			BankReference:  bankRef,
-			Status:         domain.PaymentIntentStatusAwaitingBankTransfer,
-			ExpiresAt:      expiresAt,
-			IdempotencyKey: rawKey,
-			CreatedAt:      now,
+			ID:                     intentID,
+			CustomerID:             target.CustomerID,
+			BookingID:              target.BookingID,
+			BookingGroupID:         target.BookingGroupID,
+			TotalAmount:            totalAmount,
+			WalletAmount:           params.WalletAmount,
+			BankAmount:             bankAmount,
+			Currency:               target.Currency,
+			BankReference:          bankRef,
+			Status:                 domain.PaymentIntentStatusAwaitingBankTransfer,
+			PromotionApplicationID: promoAppID,
+			ExpiresAt:              expiresAt,
+			IdempotencyKey:         rawKey,
+			CreatedAt:              now,
 		})
 		if err != nil {
 			if db.IsUniqueViolation(err) {
@@ -365,7 +394,92 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, actor auth.Principal,
 		result = PaymentIntentResult{Intent: intent, Replayed: false}
 		return nil
 	})
+	if err != nil && s.promotions != nil && promotionapp.IsPromotionRollbackError(err) {
+		// Wallet payment rolled back due to promotion exhaustion/expiry/customer limit:
+		// release the applied promotion and restore booking to original price so user can re-attempt.
+		_ = s.promotions.ReleaseAndRestoreRoomPromotion(ctx, params.BookingID, params.BookingGroupID)
+	}
 	return result, err
+}
+
+// SetPromotionService wires the promotion module for ROOM promotion validation and consumption.
+func (s *Service) SetPromotionService(p PromotionPaymentPort) {
+	s.promotions = p
+}
+
+// HasActivePaymentIntent implements promotionapp.ActiveIntentChecker.
+func (s *Service) HasActivePaymentIntent(ctx context.Context, bookingID, bookingGroupID *uuid.UUID) (bool, error) {
+	lookupBookingID := uuid.Nil
+	if bookingID != nil {
+		lookupBookingID = *bookingID
+	}
+	intents, err := s.repo.FindActivePaymentIntentsByBookingOrGroupForUpdate(ctx, lookupBookingID, bookingGroupID)
+	if err != nil {
+		return false, err
+	}
+	now := s.clk.Now()
+	for _, intent := range intents {
+		if intent.ExpiresAt.After(now) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// GetPaymentIntent returns a payment intent by ID (including failed + failureCode for FE polling).
+func (s *Service) GetPaymentIntent(ctx context.Context, actor auth.Principal, intentID uuid.UUID) (domain.PaymentIntent, error) {
+	if actor.UserID == uuid.Nil {
+		return domain.PaymentIntent{}, apperror.Unauthenticated("authentication required")
+	}
+	if intentID == uuid.Nil {
+		return domain.PaymentIntent{}, apperror.Validation("invalid payment intent id", apperror.FieldError{
+			Field:   "id",
+			Message: "must be a valid UUID",
+		})
+	}
+	isStaff := actor.Kind == "staff" || actor.Kind == "admin"
+	var actorCustomerID uuid.UUID
+	if isStaff {
+		if s.authz != nil {
+			if err := s.authz.Authorize(ctx, actor, "payment.read"); err != nil {
+				return domain.PaymentIntent{}, err
+			}
+		}
+	} else {
+		cust, err := s.customers.GetCustomerByUserID(ctx, actor.UserID)
+		if err != nil {
+			return domain.PaymentIntent{}, err
+		}
+		actorCustomerID = cust.ID
+	}
+
+	var intent domain.PaymentIntent
+	err := s.txRunner.WithinTx(ctx, func(txCtx context.Context) error {
+		found, err := s.repo.GetPaymentIntentByIDForUpdate(txCtx, intentID)
+		if err != nil {
+			return err
+		}
+		if !isStaff && found.CustomerID != actorCustomerID {
+			return apperror.Forbidden("you do not own this payment intent")
+		}
+		if found.BankAmount.GreaterThan(decimal.Zero) {
+			found.ReceivingAccount = s.sepay.ReceivingAccount
+		}
+		intent = found
+		return nil
+	})
+	return intent, err
+}
+
+func buildPaymentSources(walletAmount, bankAmount decimal.Decimal) []promotionapp.PaymentSource {
+	sources := make([]promotionapp.PaymentSource, 0, 2)
+	if walletAmount.GreaterThan(decimal.Zero) {
+		sources = append(sources, promotionapp.PaymentSourceWallet)
+	}
+	if bankAmount.GreaterThan(decimal.Zero) {
+		sources = append(sources, promotionapp.PaymentSourceSepay)
+	}
+	return sources
 }
 
 // GetActivePaymentIntent returns the current awaiting_bank_transfer payment intent for a booking or booking group,

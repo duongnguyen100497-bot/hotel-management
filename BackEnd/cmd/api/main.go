@@ -34,6 +34,9 @@ import (
 	pricingapp "github.com/trandinh0506/hotel-management/backend/internal/modules/pricing/application"
 	pricinghttp "github.com/trandinh0506/hotel-management/backend/internal/modules/pricing/delivery/http"
 	pricingpg "github.com/trandinh0506/hotel-management/backend/internal/modules/pricing/persistence/postgres"
+	promotionapp "github.com/trandinh0506/hotel-management/backend/internal/modules/promotion/application"
+	promotionhttp "github.com/trandinh0506/hotel-management/backend/internal/modules/promotion/delivery/http"
+	promotionpg "github.com/trandinh0506/hotel-management/backend/internal/modules/promotion/persistence/postgres"
 	propertyapp "github.com/trandinh0506/hotel-management/backend/internal/modules/property/application"
 	propertyhttp "github.com/trandinh0506/hotel-management/backend/internal/modules/property/delivery/http"
 	propertypg "github.com/trandinh0506/hotel-management/backend/internal/modules/property/persistence/postgres"
@@ -186,6 +189,19 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		WithLogger(logger)
 	propertySvc.SetAvailabilityReader(bookingSvc)
 	peopleSvc.SetCustomerArchiveChecker(bookingSvc)
+	promotionRegistry := promotionapp.NewDefaultRegistry()
+	promotionSvc := promotionapp.NewService(
+		txRunner,
+		promotionpg.NewRepository(pool),
+		promotionRegistry,
+		bookingSvc,
+		pricingSvc,
+		peopleSvc,
+		rbacSvc,
+		auditSvc,
+		sysClock,
+		idGen,
+	).WithLogger(logger)
 	walletSvc := walletapp.NewService(txRunner, walletpg.NewRepository(pool), peopleSvc, bookingSvc, rbacSvc, auditSvc, auditSvc, sysClock, idGen).
 		WithSePayConfig(walletapp.SePayConfig{
 			WebhookSecret:    cfg.SePayWebhookSecret,
@@ -195,6 +211,8 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		}).
 		WithDepositSettingsReader(propertySvc).
 		WithLogger(logger)
+	walletSvc.SetPromotionService(promotionSvc)
+	promotionSvc.SetActiveIntentChecker(walletSvc)
 	peopleSvc.SetWalletProvisionerHook(walletSvc)
 	bookingSvc.SetLifecycleHook(walletSvc)
 	stayopsSvc := stayopsapp.NewService(
@@ -212,6 +230,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		sysClock,
 		idGen,
 	).WithLogger(logger)
+	stayopsSvc.SetPromotionService(promotionSvc)
 	reportingSvc := reportingapp.NewService(
 		txRunner,
 		reportingpg.NewRepository(pool),
@@ -270,6 +289,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		Verifier:   identitySvc,
 	})
 	pricingHandler := pricinghttp.NewHandler(pricingSvc, rbacSvc)
+	promotionHandler := promotionhttp.NewHandler(promotionSvc, rbacSvc)
 	mediaHandler := mediahttp.NewHandler(mediaSvc, rbacSvc)
 	bookingHandler := bookinghttp.NewHandler(bookingSvc, rbacSvc)
 	walletHandler := wallethttp.NewHandler(walletSvc, rbacSvc)
@@ -289,6 +309,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		peopleHandler.RegisterRoutes(api, authMiddleware)
 		propertyHandler.RegisterRoutes(api, authMiddleware)
 		pricingHandler.RegisterRoutes(api, authMiddleware)
+		promotionHandler.RegisterRoutes(api, authMiddleware)
 		mediaHandler.RegisterRoutes(api, authMiddleware)
 		bookingHandler.RegisterRoutes(api, authMiddleware)
 		walletHandler.RegisterRoutes(api, authMiddleware)

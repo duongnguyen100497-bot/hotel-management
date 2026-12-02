@@ -410,12 +410,14 @@ type Booking struct {
 	Adults              int             `json:"adults"`
 	Children            int             `json:"children"`
 	Status              BookingStatus   `json:"status"`
-	NightlyRateSnapshot decimal.Decimal `json:"nightlyRateSnapshot"`
-	VatRateID           uuid.UUID       `json:"vatRateId"`
-	VatRateSnapshot     decimal.Decimal `json:"vatRateSnapshot"`
-	SubtotalAmount      decimal.Decimal `json:"subtotalAmount"`
-	VatAmount           decimal.Decimal `json:"vatAmount"`
-	TotalAmount         decimal.Decimal `json:"totalAmount"`
+	NightlyRateSnapshot    decimal.Decimal  `json:"nightlyRateSnapshot"`
+	VatRateID              uuid.UUID        `json:"vatRateId"`
+	VatRateSnapshot        decimal.Decimal  `json:"vatRateSnapshot"`
+	OriginalSubtotalAmount *decimal.Decimal `json:"originalSubtotalAmount,omitempty"`
+	DiscountAmount         decimal.Decimal  `json:"discountAmount"`
+	SubtotalAmount         decimal.Decimal  `json:"subtotalAmount"`
+	VatAmount              decimal.Decimal  `json:"vatAmount"`
+	TotalAmount            decimal.Decimal  `json:"totalAmount"`
 	Currency            string          `json:"currency"`
 	SpecialRequest      string          `json:"specialRequest,omitempty"`
 	ExpiresAt           *time.Time      `json:"expiresAt,omitempty"`
@@ -442,15 +444,17 @@ type BookingGroup struct {
 	CustomerID     uuid.UUID       `json:"customerId"`
 	Status         GroupStatus     `json:"status"`
 	ExpiresAt      *time.Time      `json:"expiresAt,omitempty"`
-	IdempotencyKey string          `json:"-"`
-	SubtotalAmount decimal.Decimal `json:"subtotalAmount"`
-	VatAmount      decimal.Decimal `json:"vatAmount"`
-	TotalAmount    decimal.Decimal `json:"totalAmount"`
-	Currency       string          `json:"currency"`
-	Bookings       []Booking       `json:"bookings"`
-	CreatedAt      time.Time       `json:"createdAt"`
-	UpdatedAt      time.Time       `json:"updatedAt"`
-	Version        int             `json:"version"`
+	IdempotencyKey         string           `json:"-"`
+	OriginalSubtotalAmount *decimal.Decimal `json:"originalSubtotalAmount,omitempty"`
+	DiscountAmount         decimal.Decimal  `json:"discountAmount"`
+	SubtotalAmount         decimal.Decimal  `json:"subtotalAmount"`
+	VatAmount              decimal.Decimal  `json:"vatAmount"`
+	TotalAmount            decimal.Decimal  `json:"totalAmount"`
+	Currency               string           `json:"currency"`
+	Bookings               []Booking        `json:"bookings"`
+	CreatedAt              time.Time        `json:"createdAt"`
+	UpdatedAt              time.Time        `json:"updatedAt"`
+	Version                int              `json:"version"`
 }
 
 // PopulateTotals computes aggregate money totals from child bookings.
@@ -458,6 +462,9 @@ func (g *BookingGroup) PopulateTotals() {
 	sub := decimal.Zero
 	vat := decimal.Zero
 	tot := decimal.Zero
+	disc := decimal.Zero
+	origSub := decimal.Zero
+	hasOrig := false
 	curr := "VND"
 	for i, b := range g.Bookings {
 		if i == 0 && b.Currency != "" {
@@ -466,7 +473,20 @@ func (g *BookingGroup) PopulateTotals() {
 		sub = sub.Add(b.SubtotalAmount)
 		vat = vat.Add(b.VatAmount)
 		tot = tot.Add(b.TotalAmount)
+		disc = disc.Add(b.DiscountAmount)
+		if b.OriginalSubtotalAmount != nil {
+			origSub = origSub.Add(*b.OriginalSubtotalAmount)
+			hasOrig = true
+		} else {
+			origSub = origSub.Add(b.SubtotalAmount)
+		}
 	}
+	if hasOrig {
+		g.OriginalSubtotalAmount = &origSub
+	} else {
+		g.OriginalSubtotalAmount = nil
+	}
+	g.DiscountAmount = disc
 	g.SubtotalAmount = sub
 	g.VatAmount = vat
 	g.TotalAmount = tot

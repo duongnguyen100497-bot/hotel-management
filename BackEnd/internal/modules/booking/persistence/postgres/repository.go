@@ -423,7 +423,7 @@ func (r *Repository) InsertBooking(ctx context.Context, b domain.Booking) (domai
 	if err != nil {
 		return domain.Booking{}, db.MapPgError(err)
 	}
-	return mapBookingCore(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, nil), nil
+	return mapBookingCore(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.OriginalSubtotalAmount, row.DiscountAmount, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, nil), nil
 }
 
 // InsertBookingGuestSnapshot inserts the immutable representative guest snapshot for a booking.
@@ -499,7 +499,7 @@ func (r *Repository) GetBookingByID(ctx context.Context, id uuid.UUID) (domain.B
 	if err != nil {
 		return domain.Booking{}, db.MapPgError(err)
 	}
-	b := mapBookingWithGuest(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, row.GuestFullName, row.GuestPhone, row.GuestEmail, row.GuestNationalityCode, row.GuestSpecialRequest, row.GuestCreatedAt)
+	b := mapBookingWithGuest(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.OriginalSubtotalAmount, row.DiscountAmount, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, row.GuestFullName, row.GuestPhone, row.GuestEmail, row.GuestNationalityCode, row.GuestSpecialRequest, row.GuestCreatedAt)
 	slice := []domain.Booking{b}
 	if err := r.attachStayIDs(ctx, slice); err != nil {
 		return domain.Booking{}, err
@@ -513,7 +513,7 @@ func (r *Repository) GetBookingByIDForUpdate(ctx context.Context, id uuid.UUID) 
 	if err != nil {
 		return domain.Booking{}, db.MapPgError(err)
 	}
-	return mapBookingCore(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, nil), nil
+	return mapBookingCore(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.OriginalSubtotalAmount, row.DiscountAmount, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, nil), nil
 }
 
 // FindBookingByCustomerIdempotencyKey looks up an existing booking for (customerID, key). Returns (nil, nil) if not found.
@@ -531,7 +531,7 @@ func (r *Repository) FindBookingByCustomerIdempotencyKey(ctx context.Context, cu
 		}
 		return nil, db.MapPgError(err)
 	}
-	b := mapBookingWithGuest(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, row.GuestFullName, row.GuestPhone, row.GuestEmail, row.GuestNationalityCode, row.GuestSpecialRequest, row.GuestCreatedAt)
+	b := mapBookingWithGuest(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.OriginalSubtotalAmount, row.DiscountAmount, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, row.GuestFullName, row.GuestPhone, row.GuestEmail, row.GuestNationalityCode, row.GuestSpecialRequest, row.GuestCreatedAt)
 	return &b, nil
 }
 
@@ -544,7 +544,7 @@ func (r *Repository) UpdateBookingStatusConfirmed(ctx context.Context, bookingID
 	if err != nil {
 		return domain.Booking{}, db.MapPgError(err)
 	}
-	return mapBookingCore(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, nil), nil
+	return mapBookingCore(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.OriginalSubtotalAmount, row.DiscountAmount, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, nil), nil
 }
 
 // UpdateBookingStatusCheckedIn transitions a confirmed booking to checked_in.
@@ -556,7 +556,7 @@ func (r *Repository) UpdateBookingStatusCheckedIn(ctx context.Context, bookingID
 	if err != nil {
 		return domain.Booking{}, db.MapPgError(err)
 	}
-	return mapBookingCore(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, nil), nil
+	return mapBookingCore(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.OriginalSubtotalAmount, row.DiscountAmount, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, nil), nil
 }
 
 // UpdateBookingStatusCheckedOut transitions a checked_in booking to checked_out.
@@ -568,7 +568,7 @@ func (r *Repository) UpdateBookingStatusCheckedOut(ctx context.Context, bookingI
 	if err != nil {
 		return domain.Booking{}, db.MapPgError(err)
 	}
-	return mapBookingCore(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, nil), nil
+	return mapBookingCore(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.OriginalSubtotalAmount, row.DiscountAmount, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, nil), nil
 }
 
 // UpdateBookingStatusCancelled transitions a pending or confirmed booking to cancelled.
@@ -581,7 +581,7 @@ func (r *Repository) UpdateBookingStatusCancelled(ctx context.Context, bookingID
 	if err != nil {
 		return domain.Booking{}, db.MapPgError(err)
 	}
-	return mapBookingCore(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, nil), nil
+	return mapBookingCore(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.OriginalSubtotalAmount, row.DiscountAmount, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, nil), nil
 }
 
 // ListBookings lists bookings with optional filters and cursor pagination.
@@ -619,7 +619,7 @@ func (r *Repository) ListBookings(ctx context.Context, customerID, groupID *uuid
 	}
 	out := make([]domain.Booking, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, mapBookingWithGuest(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, row.GuestFullName, row.GuestPhone, row.GuestEmail, row.GuestNationalityCode, row.GuestSpecialRequest, row.GuestCreatedAt))
+		out = append(out, mapBookingWithGuest(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.OriginalSubtotalAmount, row.DiscountAmount, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, row.GuestFullName, row.GuestPhone, row.GuestEmail, row.GuestNationalityCode, row.GuestSpecialRequest, row.GuestCreatedAt))
 	}
 	if err := r.attachStayIDs(ctx, out); err != nil {
 		return nil, nil, err
@@ -635,7 +635,7 @@ func (r *Repository) ListBookingsByGroupID(ctx context.Context, groupID uuid.UUI
 	}
 	out := make([]domain.Booking, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, mapBookingWithGuest(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, row.GuestFullName, row.GuestPhone, row.GuestEmail, row.GuestNationalityCode, row.GuestSpecialRequest, row.GuestCreatedAt))
+		out = append(out, mapBookingWithGuest(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.OriginalSubtotalAmount, row.DiscountAmount, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, row.GuestFullName, row.GuestPhone, row.GuestEmail, row.GuestNationalityCode, row.GuestSpecialRequest, row.GuestCreatedAt))
 	}
 	return out, nil
 }
@@ -778,7 +778,9 @@ func mapBookingCore(
 	status string,
 	nightlyRate decimal.Decimal,
 	vatRateID uuid.UUID,
-	vatRate, subtotal, vatAmt, totalAmt decimal.Decimal,
+	vatRate decimal.Decimal,
+	origSubtotal decimal.NullDecimal,
+	discountAmt, subtotal, vatAmt, totalAmt decimal.Decimal,
 	currency string,
 	specialReq pgtype.Text,
 	expiresAt, cancelledAt *time.Time,
@@ -807,8 +809,10 @@ func mapBookingCore(
 		Status:              domain.BookingStatus(status),
 		NightlyRateSnapshot: nightlyRate,
 		VatRateID:           vatRateID,
-		VatRateSnapshot:     vatRate,
-		SubtotalAmount:      subtotal,
+		VatRateSnapshot:        vatRate,
+		OriginalSubtotalAmount: fromNullDecimal(origSubtotal),
+		DiscountAmount:         discountAmt,
+		SubtotalAmount:         subtotal,
 		VatAmount:           vatAmt,
 		TotalAmount:         totalAmt,
 		Currency:            currency,
@@ -834,7 +838,9 @@ func mapBookingWithGuest(
 	status string,
 	nightlyRate decimal.Decimal,
 	vatRateID uuid.UUID,
-	vatRate, subtotal, vatAmt, totalAmt decimal.Decimal,
+	vatRate decimal.Decimal,
+	origSubtotal decimal.NullDecimal,
+	discountAmt, subtotal, vatAmt, totalAmt decimal.Decimal,
 	currency string,
 	specialReq pgtype.Text,
 	expiresAt, cancelledAt *time.Time,
@@ -858,5 +864,44 @@ func mapBookingWithGuest(
 		}
 		guest = &g
 	}
-	return mapBookingCore(id, refCode, groupID, customerID, roomID, roomTypeID, checkIn, checkOut, adults, children, status, nightlyRate, vatRateID, vatRate, subtotal, vatAmt, totalAmt, currency, specialReq, expiresAt, cancelledAt, cancelReason, idempKey, createdAt, updatedAt, version, guest)
+	return mapBookingCore(id, refCode, groupID, customerID, roomID, roomTypeID, checkIn, checkOut, adults, children, status, nightlyRate, vatRateID, vatRate, origSubtotal, discountAmt, subtotal, vatAmt, totalAmt, currency, specialReq, expiresAt, cancelledAt, cancelReason, idempKey, createdAt, updatedAt, version, guest)
+}
+
+// ApplyBookingPromotionPricing updates a pending booking's subtotal/vat/total with discounted values,
+// preserving original_subtotal_amount so removing the promotion restores the exact original quote.
+func (r *Repository) ApplyBookingPromotionPricing(ctx context.Context, bookingID uuid.UUID, discount, newSubtotal, newVat decimal.Decimal, now time.Time) (bool, error) {
+	rows, err := r.queries(ctx).ApplyBookingPromotionPricing(ctx, sqlcgen.ApplyBookingPromotionPricingParams{
+		ID:             bookingID,
+		DiscountAmount: discount,
+		SubtotalAmount: newSubtotal,
+		VatAmount:      newVat,
+		UpdatedAt:      now,
+	})
+	if err != nil {
+		return false, db.MapPgError(err)
+	}
+	return rows > 0, nil
+}
+
+// RestoreBookingPromotionPricing reverts a booking's pricing back to its original pre-discount values.
+func (r *Repository) RestoreBookingPromotionPricing(ctx context.Context, bookingID uuid.UUID, origSubtotal, origVat, origTotal decimal.Decimal, now time.Time) (bool, error) {
+	rows, err := r.queries(ctx).RestoreBookingPromotionPricing(ctx, sqlcgen.RestoreBookingPromotionPricingParams{
+		ID:             bookingID,
+		SubtotalAmount: origSubtotal,
+		VatAmount:      origVat,
+		TotalAmount:    origTotal,
+		UpdatedAt:      now,
+	})
+	if err != nil {
+		return false, db.MapPgError(err)
+	}
+	return rows > 0, nil
+}
+
+func fromNullDecimal(nd decimal.NullDecimal) *decimal.Decimal {
+	if !nd.Valid {
+		return nil
+	}
+	v := nd.Decimal
+	return &v
 }

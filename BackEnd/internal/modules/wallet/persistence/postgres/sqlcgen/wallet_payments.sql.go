@@ -15,7 +15,7 @@ import (
 )
 
 const claimExpiredPaymentIntents = `-- name: ClaimExpiredPaymentIntents :many
-SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version, promotion_application_id, failure_code
 FROM payment_intents
 WHERE status = 'awaiting_bank_transfer'
   AND expires_at <= $1
@@ -54,6 +54,8 @@ func (q *Queries) ClaimExpiredPaymentIntents(ctx context.Context, arg ClaimExpir
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Version,
+			&i.PromotionApplicationID,
+			&i.FailureCode,
 		); err != nil {
 			return nil, err
 		}
@@ -101,8 +103,49 @@ func (q *Queries) EnsureWallet(ctx context.Context, arg EnsureWalletParams) (Wal
 	return i, err
 }
 
+const failPaymentIntent = `-- name: FailPaymentIntent :one
+UPDATE payment_intents
+SET status       = 'failed',
+    failure_code = $2,
+    updated_at   = $3,
+    version      = version + 1
+WHERE id = $1
+RETURNING id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version, promotion_application_id, failure_code
+`
+
+type FailPaymentIntentParams struct {
+	ID          uuid.UUID   `json:"id"`
+	FailureCode pgtype.Text `json:"failure_code"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+}
+
+func (q *Queries) FailPaymentIntent(ctx context.Context, arg FailPaymentIntentParams) (PaymentIntent, error) {
+	row := q.db.QueryRow(ctx, failPaymentIntent, arg.ID, arg.FailureCode, arg.UpdatedAt)
+	var i PaymentIntent
+	err := row.Scan(
+		&i.ID,
+		&i.CustomerID,
+		&i.BookingID,
+		&i.BookingGroupID,
+		&i.TotalAmount,
+		&i.WalletAmount,
+		&i.BankAmount,
+		&i.Currency,
+		&i.BankReference,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Version,
+		&i.PromotionApplicationID,
+		&i.FailureCode,
+	)
+	return i, err
+}
+
 const findActivePaymentIntentsByBookingOrGroupForUpdate = `-- name: FindActivePaymentIntentsByBookingOrGroupForUpdate :many
-SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version, promotion_application_id, failure_code
 FROM payment_intents
 WHERE status = 'awaiting_bank_transfer'
   AND (
@@ -143,6 +186,8 @@ func (q *Queries) FindActivePaymentIntentsByBookingOrGroupForUpdate(ctx context.
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Version,
+			&i.PromotionApplicationID,
+			&i.FailureCode,
 		); err != nil {
 			return nil, err
 		}
@@ -155,7 +200,7 @@ func (q *Queries) FindActivePaymentIntentsByBookingOrGroupForUpdate(ctx context.
 }
 
 const getBankReceiptByIDForUpdate = `-- name: GetBankReceiptByIDForUpdate :one
-SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note, matched_topup_intent_id
 FROM bank_receipts
 WHERE id = $1
 FOR UPDATE
@@ -181,12 +226,13 @@ func (q *Queries) GetBankReceiptByIDForUpdate(ctx context.Context, id uuid.UUID)
 		&i.ReconciledBy,
 		&i.ReconciledAt,
 		&i.ReconcileNote,
+		&i.MatchedTopupIntentID,
 	)
 	return i, err
 }
 
 const getBankReceiptByProviderTxID = `-- name: GetBankReceiptByProviderTxID :one
-SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note, matched_topup_intent_id
 FROM bank_receipts
 WHERE provider_tx_id = $1
 `
@@ -211,12 +257,13 @@ func (q *Queries) GetBankReceiptByProviderTxID(ctx context.Context, providerTxID
 		&i.ReconciledBy,
 		&i.ReconciledAt,
 		&i.ReconcileNote,
+		&i.MatchedTopupIntentID,
 	)
 	return i, err
 }
 
 const getPaymentIntentByBankReferenceForUpdate = `-- name: GetPaymentIntentByBankReferenceForUpdate :one
-SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version, promotion_application_id, failure_code
 FROM payment_intents
 WHERE bank_reference = $1
 FOR UPDATE
@@ -241,12 +288,14 @@ func (q *Queries) GetPaymentIntentByBankReferenceForUpdate(ctx context.Context, 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Version,
+		&i.PromotionApplicationID,
+		&i.FailureCode,
 	)
 	return i, err
 }
 
 const getPaymentIntentByCustomerIdempotencyKey = `-- name: GetPaymentIntentByCustomerIdempotencyKey :one
-SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version, promotion_application_id, failure_code
 FROM payment_intents
 WHERE customer_id = $1 AND idempotency_key = $2
 `
@@ -275,12 +324,14 @@ func (q *Queries) GetPaymentIntentByCustomerIdempotencyKey(ctx context.Context, 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Version,
+		&i.PromotionApplicationID,
+		&i.FailureCode,
 	)
 	return i, err
 }
 
 const getPaymentIntentByIDForUpdate = `-- name: GetPaymentIntentByIDForUpdate :one
-SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+SELECT id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version, promotion_application_id, failure_code
 FROM payment_intents
 WHERE id = $1
 FOR UPDATE
@@ -305,6 +356,8 @@ func (q *Queries) GetPaymentIntentByIDForUpdate(ctx context.Context, id uuid.UUI
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Version,
+		&i.PromotionApplicationID,
+		&i.FailureCode,
 	)
 	return i, err
 }
@@ -467,7 +520,7 @@ INSERT INTO bank_receipts (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
 )
 ON CONFLICT (provider_tx_id) DO NOTHING
-RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note, matched_topup_intent_id
 `
 
 type InsertBankReceiptIfNotExistsParams struct {
@@ -516,6 +569,7 @@ func (q *Queries) InsertBankReceiptIfNotExists(ctx context.Context, arg InsertBa
 		&i.ReconciledBy,
 		&i.ReconciledAt,
 		&i.ReconcileNote,
+		&i.MatchedTopupIntentID,
 	)
 	return i, err
 }
@@ -587,27 +641,29 @@ INSERT INTO payment_intents (
     expires_at,
     idempotency_key,
     created_at,
-    updated_at
+    updated_at,
+    promotion_application_id
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13, $14
 )
-RETURNING id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+RETURNING id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version, promotion_application_id, failure_code
 `
 
 type InsertPaymentIntentParams struct {
-	ID             uuid.UUID       `json:"id"`
-	CustomerID     uuid.UUID       `json:"customer_id"`
-	BookingID      *uuid.UUID      `json:"booking_id"`
-	BookingGroupID *uuid.UUID      `json:"booking_group_id"`
-	TotalAmount    decimal.Decimal `json:"total_amount"`
-	WalletAmount   decimal.Decimal `json:"wallet_amount"`
-	BankAmount     decimal.Decimal `json:"bank_amount"`
-	Currency       string          `json:"currency"`
-	BankReference  pgtype.Text     `json:"bank_reference"`
-	Status         string          `json:"status"`
-	ExpiresAt      time.Time       `json:"expires_at"`
-	IdempotencyKey string          `json:"idempotency_key"`
-	CreatedAt      time.Time       `json:"created_at"`
+	ID                     uuid.UUID       `json:"id"`
+	CustomerID             uuid.UUID       `json:"customer_id"`
+	BookingID              *uuid.UUID      `json:"booking_id"`
+	BookingGroupID         *uuid.UUID      `json:"booking_group_id"`
+	TotalAmount            decimal.Decimal `json:"total_amount"`
+	WalletAmount           decimal.Decimal `json:"wallet_amount"`
+	BankAmount             decimal.Decimal `json:"bank_amount"`
+	Currency               string          `json:"currency"`
+	BankReference          pgtype.Text     `json:"bank_reference"`
+	Status                 string          `json:"status"`
+	ExpiresAt              time.Time       `json:"expires_at"`
+	IdempotencyKey         string          `json:"idempotency_key"`
+	CreatedAt              time.Time       `json:"created_at"`
+	PromotionApplicationID *uuid.UUID      `json:"promotion_application_id"`
 }
 
 func (q *Queries) InsertPaymentIntent(ctx context.Context, arg InsertPaymentIntentParams) (PaymentIntent, error) {
@@ -625,6 +681,7 @@ func (q *Queries) InsertPaymentIntent(ctx context.Context, arg InsertPaymentInte
 		arg.ExpiresAt,
 		arg.IdempotencyKey,
 		arg.CreatedAt,
+		arg.PromotionApplicationID,
 	)
 	var i PaymentIntent
 	err := row.Scan(
@@ -643,6 +700,8 @@ func (q *Queries) InsertPaymentIntent(ctx context.Context, arg InsertPaymentInte
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Version,
+		&i.PromotionApplicationID,
+		&i.FailureCode,
 	)
 	return i, err
 }
@@ -826,7 +885,7 @@ func (q *Queries) InsertWalletLedgerEntry(ctx context.Context, arg InsertWalletL
 }
 
 const listBankReceipts = `-- name: ListBankReceipts :many
-SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+SELECT id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note, matched_topup_intent_id
 FROM bank_receipts
 WHERE ($1::varchar IS NULL OR status = $1)
   AND ($2::timestamptz IS NULL OR received_at >= $2)
@@ -881,6 +940,7 @@ func (q *Queries) ListBankReceipts(ctx context.Context, arg ListBankReceiptsPara
 			&i.ReconciledBy,
 			&i.ReconciledAt,
 			&i.ReconcileNote,
+			&i.MatchedTopupIntentID,
 		); err != nil {
 			return nil, err
 		}
@@ -1038,7 +1098,7 @@ SET status               = 'reconciled',
     reconciled_at        = $4,
     reconcile_note       = $5
 WHERE id = $1
-RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note, matched_topup_intent_id
 `
 
 type ReconcileBankReceiptParams struct {
@@ -1075,6 +1135,7 @@ func (q *Queries) ReconcileBankReceipt(ctx context.Context, arg ReconcileBankRec
 		&i.ReconciledBy,
 		&i.ReconciledAt,
 		&i.ReconcileNote,
+		&i.MatchedTopupIntentID,
 	)
 	return i, err
 }
@@ -1111,7 +1172,7 @@ SET status                    = $2,
     matched_payment_intent_id = $3,
     credited_customer_id      = $4
 WHERE id = $1
-RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note
+RETURNING id, provider, provider_tx_id, receiving_account, amount, currency, parsed_reference, transfer_content, raw_payload_hash, status, matched_payment_intent_id, credited_customer_id, received_at, reconciled_by, reconciled_at, reconcile_note, matched_topup_intent_id
 `
 
 type UpdateBankReceiptOutcomeParams struct {
@@ -1146,6 +1207,7 @@ func (q *Queries) UpdateBankReceiptOutcome(ctx context.Context, arg UpdateBankRe
 		&i.ReconciledBy,
 		&i.ReconciledAt,
 		&i.ReconcileNote,
+		&i.MatchedTopupIntentID,
 	)
 	return i, err
 }
@@ -1156,7 +1218,7 @@ SET status     = $2,
     updated_at = $3,
     version    = version + 1
 WHERE id = $1
-RETURNING id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version
+RETURNING id, customer_id, booking_id, booking_group_id, total_amount, wallet_amount, bank_amount, currency, bank_reference, status, expires_at, idempotency_key, created_at, updated_at, version, promotion_application_id, failure_code
 `
 
 type UpdatePaymentIntentStatusParams struct {
@@ -1184,6 +1246,8 @@ func (q *Queries) UpdatePaymentIntentStatus(ctx context.Context, arg UpdatePayme
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Version,
+		&i.PromotionApplicationID,
+		&i.FailureCode,
 	)
 	return i, err
 }

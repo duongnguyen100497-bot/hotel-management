@@ -97,11 +97,12 @@ INSERT INTO invoices (
     paid_at,
     created_at,
     updated_at,
-    version
+    version,
+    discount_amount
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, 1
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, 1, $16
 )
-RETURNING id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version;
+RETURNING id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version, discount_amount;
 
 -- name: InsertInvoiceLine :one
 INSERT INTO invoice_lines (
@@ -116,25 +117,26 @@ INSERT INTO invoice_lines (
     subtotal_amount,
     vat_amount,
     line_total,
-    service_consumption_id
+    service_consumption_id,
+    discount_amount
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
 )
-RETURNING id, invoice_id, line_no, line_type, description, quantity, unit_price, vat_rate, subtotal_amount, vat_amount, line_total, service_consumption_id;
+RETURNING id, invoice_id, line_no, line_type, description, quantity, unit_price, vat_rate, subtotal_amount, vat_amount, line_total, service_consumption_id, discount_amount;
 
 -- name: ListInvoiceLinesByInvoiceID :many
-SELECT id, invoice_id, line_no, line_type, description, quantity, unit_price, vat_rate, subtotal_amount, vat_amount, line_total, service_consumption_id
+SELECT id, invoice_id, line_no, line_type, description, quantity, unit_price, vat_rate, subtotal_amount, vat_amount, line_total, service_consumption_id, discount_amount
 FROM invoice_lines
 WHERE invoice_id = $1
 ORDER BY line_no ASC;
 
 -- name: GetInvoiceByID :one
-SELECT id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version
+SELECT id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version, discount_amount
 FROM invoices
 WHERE id = $1;
 
 -- name: GetInvoiceByIDForUpdate :one
-SELECT id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version
+SELECT id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version, discount_amount
 FROM invoices
 WHERE id = $1
 FOR UPDATE;
@@ -148,7 +150,7 @@ SET already_paid_amount = $2,
     updated_at = $6,
     version = version + 1
 WHERE id = $1
-RETURNING id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version;
+RETURNING id, reference_code, booking_id, stay_id, customer_id, currency, subtotal_amount, vat_amount, total_amount, already_paid_amount, remaining_due_amount, status, issued_at, paid_at, created_at, updated_at, version, discount_amount;
 
 -- name: InsertInvoicePayment :one
 INSERT INTO invoice_payments (

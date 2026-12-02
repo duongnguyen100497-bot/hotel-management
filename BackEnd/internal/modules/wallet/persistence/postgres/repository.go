@@ -187,19 +187,33 @@ func (r *Repository) ListWalletLedgerEntries(
 // InsertPaymentIntent inserts a new payment intent row.
 func (r *Repository) InsertPaymentIntent(ctx context.Context, intent domain.PaymentIntent) (domain.PaymentIntent, error) {
 	row, err := r.queries(ctx).InsertPaymentIntent(ctx, sqlcgen.InsertPaymentIntentParams{
-		ID:             intent.ID,
-		CustomerID:     intent.CustomerID,
-		BookingID:      intent.BookingID,
-		BookingGroupID: intent.BookingGroupID,
-		TotalAmount:    intent.TotalAmount,
-		WalletAmount:   intent.WalletAmount,
-		BankAmount:     intent.BankAmount,
-		Currency:       intent.Currency,
-		BankReference:  toPGText(intent.BankReference),
-		Status:         string(intent.Status),
-		ExpiresAt:      intent.ExpiresAt,
-		IdempotencyKey: intent.IdempotencyKey,
-		CreatedAt:      intent.CreatedAt,
+		ID:                     intent.ID,
+		CustomerID:             intent.CustomerID,
+		BookingID:              intent.BookingID,
+		BookingGroupID:         intent.BookingGroupID,
+		TotalAmount:            intent.TotalAmount,
+		WalletAmount:           intent.WalletAmount,
+		BankAmount:             intent.BankAmount,
+		Currency:               intent.Currency,
+		BankReference:          toPGText(intent.BankReference),
+		Status:                 string(intent.Status),
+		ExpiresAt:              intent.ExpiresAt,
+		IdempotencyKey:         intent.IdempotencyKey,
+		CreatedAt:              intent.CreatedAt,
+		PromotionApplicationID: intent.PromotionApplicationID,
+	})
+	if err != nil {
+		return domain.PaymentIntent{}, db.MapPgError(err)
+	}
+	return toDomainPaymentIntent(row), nil
+}
+
+// FailPaymentIntent transitions a payment intent to failed and records a machine-readable failureCode.
+func (r *Repository) FailPaymentIntent(ctx context.Context, id uuid.UUID, failureCode string, now time.Time) (domain.PaymentIntent, error) {
+	row, err := r.queries(ctx).FailPaymentIntent(ctx, sqlcgen.FailPaymentIntentParams{
+		ID:          id,
+		FailureCode: toPGText(failureCode),
+		UpdatedAt:   now,
 	})
 	if err != nil {
 		return domain.PaymentIntent{}, db.MapPgError(err)
@@ -590,21 +604,23 @@ func toDomainBankReceipt(row sqlcgen.BankReceipt) domain.BankReceipt {
 
 func toDomainPaymentIntent(row sqlcgen.PaymentIntent) domain.PaymentIntent {
 	return domain.PaymentIntent{
-		ID:             row.ID,
-		CustomerID:     row.CustomerID,
-		BookingID:      row.BookingID,
-		BookingGroupID: row.BookingGroupID,
-		TotalAmount:    row.TotalAmount,
-		WalletAmount:   row.WalletAmount,
-		BankAmount:     row.BankAmount,
-		Currency:       strings.TrimSpace(row.Currency),
-		BankReference:  fromPGText(row.BankReference),
-		Status:         domain.PaymentIntentStatus(row.Status),
-		ExpiresAt:      row.ExpiresAt,
-		IdempotencyKey: row.IdempotencyKey,
-		CreatedAt:      row.CreatedAt,
-		UpdatedAt:      row.UpdatedAt,
-		Version:        int(row.Version),
+		ID:                     row.ID,
+		CustomerID:             row.CustomerID,
+		BookingID:              row.BookingID,
+		BookingGroupID:         row.BookingGroupID,
+		TotalAmount:            row.TotalAmount,
+		WalletAmount:           row.WalletAmount,
+		BankAmount:             row.BankAmount,
+		Currency:               strings.TrimSpace(row.Currency),
+		BankReference:          fromPGText(row.BankReference),
+		Status:                 domain.PaymentIntentStatus(row.Status),
+		PromotionApplicationID: row.PromotionApplicationID,
+		FailureCode:            fromPGText(row.FailureCode),
+		ExpiresAt:              row.ExpiresAt,
+		IdempotencyKey:         row.IdempotencyKey,
+		CreatedAt:              row.CreatedAt,
+		UpdatedAt:              row.UpdatedAt,
+		Version:                int(row.Version),
 	}
 }
 

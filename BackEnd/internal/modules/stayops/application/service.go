@@ -12,6 +12,7 @@ import (
 	bookingapp "github.com/trandinh0506/hotel-management/backend/internal/modules/booking/application"
 	peopleapp "github.com/trandinh0506/hotel-management/backend/internal/modules/people/application"
 	pricingapp "github.com/trandinh0506/hotel-management/backend/internal/modules/pricing/application"
+	promotionapp "github.com/trandinh0506/hotel-management/backend/internal/modules/promotion/application"
 	propertyapp "github.com/trandinh0506/hotel-management/backend/internal/modules/property/application"
 	rbacapp "github.com/trandinh0506/hotel-management/backend/internal/modules/rbac/application"
 	"github.com/trandinh0506/hotel-management/backend/internal/modules/stayops/domain"
@@ -105,6 +106,12 @@ type CheckInResult struct {
 	Room    propertyapp.Room `json:"room"`
 }
 
+// ServicePromotionPort defines the cross-module promotion methods for SERVICE checkout codes.
+type ServicePromotionPort interface {
+	PreviewServicePromotion(ctx context.Context, rawCode string, customerID uuid.UUID, lines []promotionapp.ServiceLineInput) (promotionapp.ServicePromotionPreview, error)
+	ConsumeServicePromotionLocked(ctx context.Context, rawCode string, customerID uuid.UUID, invoiceID uuid.UUID, lines []promotionapp.ServiceLineInput, now time.Time) (promotionapp.ServicePromotionPreview, promotionapp.PromotionApplication, error)
+}
+
 // Service implements stay operations (check-in, service consumptions, atomic check-out, invoicing, counter payments).
 type Service struct {
 	txRunner   db.TxRunner
@@ -114,6 +121,7 @@ type Service struct {
 	services   propertyapp.ServiceCatalogReader
 	pricing    pricingapp.QuoteCalculator
 	wallet     WalletBillingPort
+	promotions ServicePromotionPort
 	customers  peopleapp.CustomerReader
 	authz      rbacapp.Authorizer
 	audit      auditapp.Recorder
@@ -121,6 +129,11 @@ type Service struct {
 	clk        clock.Clock
 	ids        id.Generator
 	logger     *slog.Logger
+}
+
+// SetPromotionService wires the promotion module for SERVICE checkout discounts.
+func (s *Service) SetPromotionService(p ServicePromotionPort) {
+	s.promotions = p
 }
 
 var (

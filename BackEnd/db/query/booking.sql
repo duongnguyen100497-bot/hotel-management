@@ -160,7 +160,7 @@ RETURNING
     lower(stay)::date AS check_in, upper(stay)::date AS check_out,
     adults, children, status,
     nightly_rate_snapshot, vat_rate_id, vat_rate_snapshot,
-    subtotal_amount, vat_amount, total_amount, currency,
+    original_subtotal_amount, discount_amount, subtotal_amount, vat_amount, total_amount, currency,
     special_request, expires_at, cancelled_at, cancel_reason,
     idempotency_key, created_at, updated_at, version;
 
@@ -178,7 +178,7 @@ SELECT
     lower(b.stay)::date AS check_in, upper(b.stay)::date AS check_out,
     b.adults, b.children, b.status,
     b.nightly_rate_snapshot, b.vat_rate_id, b.vat_rate_snapshot,
-    b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
+    b.original_subtotal_amount, b.discount_amount, b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
     b.special_request, b.expires_at, b.cancelled_at, b.cancel_reason,
     b.idempotency_key, b.created_at, b.updated_at, b.version,
     g.full_name AS guest_full_name, g.phone AS guest_phone, g.email AS guest_email,
@@ -194,7 +194,7 @@ SELECT
     lower(stay)::date AS check_in, upper(stay)::date AS check_out,
     adults, children, status,
     nightly_rate_snapshot, vat_rate_id, vat_rate_snapshot,
-    subtotal_amount, vat_amount, total_amount, currency,
+    original_subtotal_amount, discount_amount, subtotal_amount, vat_amount, total_amount, currency,
     special_request, expires_at, cancelled_at, cancel_reason,
     idempotency_key, created_at, updated_at, version
 FROM bookings
@@ -207,7 +207,7 @@ SELECT
     lower(b.stay)::date AS check_in, upper(b.stay)::date AS check_out,
     b.adults, b.children, b.status,
     b.nightly_rate_snapshot, b.vat_rate_id, b.vat_rate_snapshot,
-    b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
+    b.original_subtotal_amount, b.discount_amount, b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
     b.special_request, b.expires_at, b.cancelled_at, b.cancel_reason,
     b.idempotency_key, b.created_at, b.updated_at, b.version,
     g.full_name AS guest_full_name, g.phone AS guest_phone, g.email AS guest_email,
@@ -231,7 +231,7 @@ RETURNING
     lower(stay)::date AS check_in, upper(stay)::date AS check_out,
     adults, children, status,
     nightly_rate_snapshot, vat_rate_id, vat_rate_snapshot,
-    subtotal_amount, vat_amount, total_amount, currency,
+    original_subtotal_amount, discount_amount, subtotal_amount, vat_amount, total_amount, currency,
     special_request, expires_at, cancelled_at, cancel_reason,
     idempotency_key, created_at, updated_at, version;
 
@@ -248,7 +248,7 @@ RETURNING
     lower(stay)::date AS check_in, upper(stay)::date AS check_out,
     adults, children, status,
     nightly_rate_snapshot, vat_rate_id, vat_rate_snapshot,
-    subtotal_amount, vat_amount, total_amount, currency,
+    original_subtotal_amount, discount_amount, subtotal_amount, vat_amount, total_amount, currency,
     special_request, expires_at, cancelled_at, cancel_reason,
     idempotency_key, created_at, updated_at, version;
 
@@ -264,7 +264,7 @@ RETURNING
     lower(stay)::date AS check_in, upper(stay)::date AS check_out,
     adults, children, status,
     nightly_rate_snapshot, vat_rate_id, vat_rate_snapshot,
-    subtotal_amount, vat_amount, total_amount, currency,
+    original_subtotal_amount, discount_amount, subtotal_amount, vat_amount, total_amount, currency,
     special_request, expires_at, cancelled_at, cancel_reason,
     idempotency_key, created_at, updated_at, version;
 
@@ -283,7 +283,7 @@ RETURNING
     lower(stay)::date AS check_in, upper(stay)::date AS check_out,
     adults, children, status,
     nightly_rate_snapshot, vat_rate_id, vat_rate_snapshot,
-    subtotal_amount, vat_amount, total_amount, currency,
+    original_subtotal_amount, discount_amount, subtotal_amount, vat_amount, total_amount, currency,
     special_request, expires_at, cancelled_at, cancel_reason,
     idempotency_key, created_at, updated_at, version;
 
@@ -293,7 +293,7 @@ SELECT
     lower(b.stay)::date AS check_in, upper(b.stay)::date AS check_out,
     b.adults, b.children, b.status,
     b.nightly_rate_snapshot, b.vat_rate_id, b.vat_rate_snapshot,
-    b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
+    b.original_subtotal_amount, b.discount_amount, b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
     b.special_request, b.expires_at, b.cancelled_at, b.cancel_reason,
     b.idempotency_key, b.created_at, b.updated_at, b.version,
     g.full_name AS guest_full_name, g.phone AS guest_phone, g.email AS guest_email,
@@ -314,7 +314,7 @@ SELECT
     lower(b.stay)::date AS check_in, upper(b.stay)::date AS check_out,
     b.adults, b.children, b.status,
     b.nightly_rate_snapshot, b.vat_rate_id, b.vat_rate_snapshot,
-    b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
+    b.original_subtotal_amount, b.discount_amount, b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
     b.special_request, b.expires_at, b.cancelled_at, b.cancel_reason,
     b.idempotency_key, b.created_at, b.updated_at, b.version,
     g.full_name AS guest_full_name, g.phone AS guest_phone, g.email AS guest_email,
@@ -364,3 +364,28 @@ WHERE customer_id = $1
   AND (sqlc.narg('cursor_created_at')::timestamptz IS NULL OR (created_at, id) < (sqlc.narg('cursor_created_at')::timestamptz, sqlc.narg('cursor_id')::uuid))
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg('limit_rows');
+
+-- name: ApplyBookingPromotionPricing :execrows
+UPDATE bookings
+SET original_subtotal_amount = subtotal_amount,
+    discount_amount          = $2,
+    subtotal_amount          = $3,
+    vat_amount               = $4,
+    total_amount             = $3::numeric(14,2) + $4::numeric(14,2),
+    updated_at               = $5,
+    version                  = version + 1
+WHERE id = $1
+  AND status = 'pending'
+  AND original_subtotal_amount IS NULL;
+
+-- name: RestoreBookingPromotionPricing :execrows
+UPDATE bookings
+SET subtotal_amount          = $2,
+    vat_amount               = $3,
+    total_amount             = $4,
+    original_subtotal_amount = NULL,
+    discount_amount          = 0,
+    updated_at               = $5,
+    version                  = version + 1
+WHERE id = $1
+  AND original_subtotal_amount IS NOT NULL;

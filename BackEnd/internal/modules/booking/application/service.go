@@ -60,6 +60,7 @@ type BookingStatusService interface {
 	GetBookingByID(ctx context.Context, bookingID uuid.UUID) (Booking, error)
 	GetPayableTarget(ctx context.Context, bookingID *uuid.UUID, bookingGroupID *uuid.UUID) (PayableTarget, error)
 	ConfirmPaidBookings(ctx context.Context, bookingIDs []uuid.UUID, actorUserID *uuid.UUID, reason string) ([]Booking, error)
+	CancelPendingBookingsForSystem(ctx context.Context, bookingIDs []uuid.UUID, reason string) error
 	MarkCheckedIn(ctx context.Context, bookingID uuid.UUID, actorUserID *uuid.UUID, reason string) (Booking, error)
 	MarkCheckedOut(ctx context.Context, bookingID uuid.UUID, actorUserID *uuid.UUID, reason string) (Booking, error)
 }
@@ -110,6 +111,8 @@ type Repository interface {
 	GetBookingGroupByID(ctx context.Context, id uuid.UUID) (domain.BookingGroup, error)
 	FindBookingGroupByCustomerIdempotencyKey(ctx context.Context, customerID uuid.UUID, key string) (*domain.BookingGroup, error)
 	ListBookingGroupsByCustomer(ctx context.Context, customerID uuid.UUID, cursor string, limit int) ([]domain.BookingGroup, *string, error)
+	ApplyBookingPromotionPricing(ctx context.Context, bookingID uuid.UUID, discount, newSubtotal, newVat decimal.Decimal, now time.Time) (bool, error)
+	RestoreBookingPromotionPricing(ctx context.Context, bookingID uuid.UUID, origSubtotal, origVat, origTotal decimal.Decimal, now time.Time) (bool, error)
 }
 
 // QuoteAvailabilityParams defines inputs for POST /api/v1/availability/quote.

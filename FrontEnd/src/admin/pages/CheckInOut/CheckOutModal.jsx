@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Loader2, LogOut, Plus } from 'lucide-react';
+import { Loader2, LogOut, Plus, Tag, X } from 'lucide-react';
 import Modal from '../../components/common/Modal.jsx';
 import { Textarea } from '../../components/common/FormField.jsx';
 import checkInOutService from '../../services/checkInOutService.js';
@@ -15,6 +15,10 @@ export default function CheckOutModal({ booking, customer, services, onClose, on
   const [qty, setQty] = useState({});
   const [addingService, setAddingService] = useState(false);
   const [note, setNote] = useState('');
+  const [promoCode, setPromoCode] = useState('');
+  const [promoPreview, setPromoPreview] = useState(null);
+  const [promoError, setPromoError] = useState('');
+  const [previewingPromo, setPreviewingPromo] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const loadStayServices = useCallback(async (sid) => {
@@ -39,6 +43,9 @@ export default function CheckOutModal({ booking, customer, services, onClose, on
     setStayId(sid);
     setQty({});
     setNote('');
+    setPromoCode('');
+    setPromoPreview(null);
+    setPromoError('');
     loadStayServices(sid);
   }, [booking, loadStayServices]);
 
@@ -58,11 +65,34 @@ export default function CheckOutModal({ booking, customer, services, onClose, on
   if (!booking) return null;
 
   const existingTotal = existing?.totalAmount || 0;
+  const effectiveServiceTotal = promoPreview ? promoPreview.serviceTotalAfter : existingTotal;
   const pendingServicesSubtotal = newServices.reduce((sum, it) => sum + it.quantity * it.unitPrice, 0);
   const roomSubtotal = parseMoney(booking.subtotalAmount ?? booking.total);
   const roomVat = parseMoney(booking.vatAmount ?? 0);
   const roomTotal = parseMoney(booking.totalAmount ?? booking.total);
-  const estimatedGrandTotal = roomTotal + existingTotal + pendingServicesSubtotal;
+  const estimatedGrandTotal = roomTotal + effectiveServiceTotal + pendingServicesSubtotal;
+
+  const previewServicePromo = async () => {
+    if (!stayId || !promoCode.trim()) return;
+    setPreviewingPromo(true);
+    setPromoError('');
+    try {
+      const res = await checkInOutService.previewCheckoutPromotion(stayId, promoCode);
+      setPromoPreview(res);
+      toast.success(`Đã áp thử mã dịch vụ ${res.code} (-${formatCurrency(res.serviceDiscountAmount)})`);
+    } catch (e) {
+      setPromoPreview(null);
+      setPromoError(e.message || 'Mã giảm giá dịch vụ không hợp lệ');
+    } finally {
+      setPreviewingPromo(false);
+    }
+  };
+
+  const clearServicePromo = () => {
+    setPromoCode('');
+    setPromoPreview(null);
+    setPromoError('');
+  };
 
   const recordServicesNow = async () => {
     if (!stayId || newServices.length === 0) return;
@@ -85,7 +115,12 @@ export default function CheckOutModal({ booking, customer, services, onClose, on
   const confirm = async () => {
     setSaving(true);
     try {
-      await onConfirm(booking, { note, stayId, newServices });
+      await onConfirm(booking, {
+        note,
+        stayId,
+        newServices,
+        servicePromotionCode: promoPreview?.code || promoCode.trim(),
+      });
     } catch {
       /* lỗi đã được thông báo ở trang cha */
     } finally {
@@ -200,6 +235,57 @@ export default function CheckOutModal({ booking, customer, services, onClose, on
         </div>
       )}
 
+      {/* Mã giảm giá dịch vụ (SERVICE) */}
+      {stayId && existing?.items?.length > 0 && (
+        <div className="mt-5 rounded-xl border border-purple-100 bg-purple-50/40 p-3.5">
+          <label className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-navy-900">
+            <Tag size={14} className="text-purple-600" />
+            Mã giảm giá dịch vụ (tùy chọn)
+          </label>
+          <div className="flex gap-2">
+            <input
+              className="input flex-1 uppercase"
+              placeholder="Nhập mã SERVICE (VD: SPA20)"
+              value={promoCode}
+              onChange={(e) => {
+                setPromoCode(e.target.value.toUpperCase());
+                setPromoError('');
+              }}
+              disabled={saving || previewingPromo}
+            />
+            <button
+              type="button"
+              className="btn-secondary whitespace-nowrap"
+              onClick={previewServicePromo}
+              disabled={!promoCode.trim() || saving || previewingPromo}
+            >
+              {previewingPromo ? <Loader2 size={14} className="animate-spin" /> : 'Xem trước / Áp dụng'}
+            </button>
+            {promoPreview && (
+              <button type="button" className="btn-secondary !px-2.5" onClick={clearServicePromo} title="Gỡ mã">
+                <X size={14} />
+              </button>
+            )}
+          </div>
+          {promoError && <p className="mt-1.5 text-xs text-rose-600">{promoError}</p>}
+          {promoPreview && (
+            <div className="mt-2.5 space-y-1 rounded-lg bg-white p-2.5 text-xs">
+              <div className="font-semibold text-emerald-700">
+                Mã {promoPreview.code}: giảm {formatCurrency(promoPreview.serviceDiscountAmount)} trên tiền dịch vụ
+              </div>
+              {promoPreview.lines.map((ln) => (
+                <div key={ln.serviceConsumptionId} className="flex justify-between text-slate-600">
+                  <span>{ln.serviceName}</span>
+                  <span>
+                    -{formatCurrency(ln.discountAmount)} → <b>{formatCurrency(ln.lineTotalAfter)}</b> (gồm VAT)
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="mt-4">
         <Textarea
           label="Ghi chú check-out (tùy chọn)"
@@ -222,6 +308,12 @@ export default function CheckOutModal({ booking, customer, services, onClose, on
           <div className="flex justify-between text-slate-600">
             <span>Dịch vụ đã ghi nhận (gồm VAT)</span>
             <span>{formatCurrency(existingTotal)}</span>
+          </div>
+        )}
+        {promoPreview && (
+          <div className="flex justify-between font-medium text-emerald-700">
+            <span>Giảm giá dịch vụ ({promoPreview.code}) — sau giảm gồm VAT</span>
+            <span>{formatCurrency(promoPreview.serviceTotalAfter)}</span>
           </div>
         )}
         {pendingServicesSubtotal > 0 && (

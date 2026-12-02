@@ -144,6 +144,11 @@ const walletService = {
     return mapPaymentIntent(data?.intent);
   },
 
+  async getPaymentIntent(intentId) {
+    const { data } = await api.get(`/payment-intents/${encodeURIComponent(intentId)}`);
+    return mapPaymentIntent(data?.data || data);
+  },
+
   async createPaymentIntent({ bookingId, bookingGroupId, walletAmount = 0 }, idempotencyKey = createIdempotencyKey()) {
     const payload = {
       walletAmount: formatDecimalAmount(walletAmount),

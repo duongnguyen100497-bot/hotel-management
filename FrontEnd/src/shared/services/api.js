@@ -68,6 +68,9 @@ export function normalizeApiError(error) {
         envelope.fields.filter((f) => f?.field).map((f) => [f.field, f.message || 'Giá trị không hợp lệ']),
       );
     }
+    if (Array.isArray(envelope.violations)) {
+      err.violations = envelope.violations;
+    }
     return err;
   }
 

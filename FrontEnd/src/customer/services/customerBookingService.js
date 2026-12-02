@@ -1,7 +1,8 @@
 import bookingService from '../../shared/services/bookingService.js';
 import walletService from '../../shared/services/walletService.js';
 import customerRoomService from './customerRoomService.js';
-import { createIdempotencyKey } from '../../shared/services/api.js';
+import api, { createIdempotencyKey } from '../../shared/services/api.js';
+import { parseMoney } from '../../shared/utils/formatters.js';
 import { NATIONALITY_OPTIONS } from '../../shared/utils/constants.js';
 import { firstError, isEmail, isPhone, minLength, required } from '../../shared/utils/validators.js';
 
@@ -141,12 +142,48 @@ const customerBookingService = {
     return walletService.getActivePaymentIntent({ bookingId, bookingGroupId });
   },
 
+  async getPaymentIntent(intentId) {
+    return walletService.getPaymentIntent(intentId);
+  },
+
   async createPaymentIntent({ bookingId, bookingGroupId, walletAmount = 0 }, idempotencyKey = createIdempotencyKey()) {
     return walletService.createPaymentIntent({ bookingId, bookingGroupId, walletAmount }, idempotencyKey);
   },
 
   async cancelPaymentIntent(intentId) {
     return walletService.cancelPaymentIntent(intentId);
+  },
+
+  async applyRoomPromotion({ bookingId, bookingGroupId, code }) {
+    const url = bookingGroupId
+      ? `/booking-groups/${encodeURIComponent(bookingGroupId)}/promotion`
+      : `/bookings/${encodeURIComponent(bookingId)}/promotion`;
+    const { data } = await api.post(url, { code: String(code || '').trim().toUpperCase() });
+    const res = data?.data || data;
+    return {
+      ...res,
+      originalSubtotal: parseMoney(res?.originalSubtotal),
+      discountAmount: parseMoney(res?.discountAmount),
+      subtotalAfter: parseMoney(res?.subtotalAfter),
+      vatAfter: parseMoney(res?.vatAfter),
+      totalAfter: parseMoney(res?.totalAfter),
+    };
+  },
+
+  async removeRoomPromotion({ bookingId, bookingGroupId }) {
+    const url = bookingGroupId
+      ? `/booking-groups/${encodeURIComponent(bookingGroupId)}/promotion`
+      : `/bookings/${encodeURIComponent(bookingId)}/promotion`;
+    const { data } = await api.delete(url);
+    return data?.data || data;
+  },
+
+  async confirmFreeBooking({ bookingId, bookingGroupId }) {
+    const url = bookingGroupId
+      ? `/booking-groups/${encodeURIComponent(bookingGroupId)}/confirm-free`
+      : `/bookings/${encodeURIComponent(bookingId)}/confirm-free`;
+    const { data } = await api.post(url);
+    return data?.data || data;
   },
 
   async getBookingStatus({ bookingId, bookingGroupId }) {

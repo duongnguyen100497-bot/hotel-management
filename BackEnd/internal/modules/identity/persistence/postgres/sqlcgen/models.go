@@ -65,34 +65,37 @@ type BankReceipt struct {
 	ReconciledBy           *uuid.UUID     `json:"reconciled_by"`
 	ReconciledAt           *time.Time     `json:"reconciled_at"`
 	ReconcileNote          pgtype.Text    `json:"reconcile_note"`
+	MatchedTopupIntentID   *uuid.UUID     `json:"matched_topup_intent_id"`
 }
 
 type Booking struct {
-	ID                  uuid.UUID                 `json:"id"`
-	ReferenceCode       string                    `json:"reference_code"`
-	BookingGroupID      *uuid.UUID                `json:"booking_group_id"`
-	CustomerID          uuid.UUID                 `json:"customer_id"`
-	RoomID              uuid.UUID                 `json:"room_id"`
-	RoomTypeID          uuid.UUID                 `json:"room_type_id"`
-	Stay                pgtype.Range[pgtype.Date] `json:"stay"`
-	Adults              int16                     `json:"adults"`
-	Children            int16                     `json:"children"`
-	Status              string                    `json:"status"`
-	NightlyRateSnapshot pgtype.Numeric            `json:"nightly_rate_snapshot"`
-	VatRateID           uuid.UUID                 `json:"vat_rate_id"`
-	VatRateSnapshot     pgtype.Numeric            `json:"vat_rate_snapshot"`
-	SubtotalAmount      pgtype.Numeric            `json:"subtotal_amount"`
-	VatAmount           pgtype.Numeric            `json:"vat_amount"`
-	TotalAmount         pgtype.Numeric            `json:"total_amount"`
-	Currency            string                    `json:"currency"`
-	SpecialRequest      pgtype.Text               `json:"special_request"`
-	ExpiresAt           *time.Time                `json:"expires_at"`
-	CancelledAt         *time.Time                `json:"cancelled_at"`
-	CancelReason        pgtype.Text               `json:"cancel_reason"`
-	IdempotencyKey      pgtype.Text               `json:"idempotency_key"`
-	CreatedAt           time.Time                 `json:"created_at"`
-	UpdatedAt           time.Time                 `json:"updated_at"`
-	Version             int32                     `json:"version"`
+	ID                     uuid.UUID                 `json:"id"`
+	ReferenceCode          string                    `json:"reference_code"`
+	BookingGroupID         *uuid.UUID                `json:"booking_group_id"`
+	CustomerID             uuid.UUID                 `json:"customer_id"`
+	RoomID                 uuid.UUID                 `json:"room_id"`
+	RoomTypeID             uuid.UUID                 `json:"room_type_id"`
+	Stay                   pgtype.Range[pgtype.Date] `json:"stay"`
+	Adults                 int16                     `json:"adults"`
+	Children               int16                     `json:"children"`
+	Status                 string                    `json:"status"`
+	NightlyRateSnapshot    pgtype.Numeric            `json:"nightly_rate_snapshot"`
+	VatRateID              uuid.UUID                 `json:"vat_rate_id"`
+	VatRateSnapshot        pgtype.Numeric            `json:"vat_rate_snapshot"`
+	SubtotalAmount         pgtype.Numeric            `json:"subtotal_amount"`
+	VatAmount              pgtype.Numeric            `json:"vat_amount"`
+	TotalAmount            pgtype.Numeric            `json:"total_amount"`
+	Currency               string                    `json:"currency"`
+	SpecialRequest         pgtype.Text               `json:"special_request"`
+	ExpiresAt              *time.Time                `json:"expires_at"`
+	CancelledAt            *time.Time                `json:"cancelled_at"`
+	CancelReason           pgtype.Text               `json:"cancel_reason"`
+	IdempotencyKey         pgtype.Text               `json:"idempotency_key"`
+	CreatedAt              time.Time                 `json:"created_at"`
+	UpdatedAt              time.Time                 `json:"updated_at"`
+	Version                int32                     `json:"version"`
+	OriginalSubtotalAmount pgtype.Numeric            `json:"original_subtotal_amount"`
+	DiscountAmount         pgtype.Numeric            `json:"discount_amount"`
 }
 
 type BookingGroup struct {
@@ -144,6 +147,19 @@ type Customer struct {
 	Version         int32       `json:"version"`
 }
 
+type DailyOccupancySnapshot struct {
+	ID               uuid.UUID      `json:"id"`
+	BusinessDate     pgtype.Date    `json:"business_date"`
+	CapturedAt       time.Time      `json:"captured_at"`
+	TotalRooms       int32          `json:"total_rooms"`
+	MaintenanceRooms int32          `json:"maintenance_rooms"`
+	AvailableRooms   int32          `json:"available_rooms"`
+	OccupiedRooms    int32          `json:"occupied_rooms"`
+	OccupancyRate    pgtype.Numeric `json:"occupancy_rate"`
+	IsBackfilled     bool           `json:"is_backfilled"`
+	CreatedAt        time.Time      `json:"created_at"`
+}
+
 type Employee struct {
 	ID               uuid.UUID  `json:"id"`
 	UserID           uuid.UUID  `json:"user_id"`
@@ -175,6 +191,7 @@ type HotelSetting struct {
 	LogoMediaID              *uuid.UUID  `json:"logo_media_id"`
 	UpdatedAt                time.Time   `json:"updated_at"`
 	Version                  int32       `json:"version"`
+	DepositMultiplier        int32       `json:"deposit_multiplier"`
 }
 
 type Invoice struct {
@@ -195,6 +212,7 @@ type Invoice struct {
 	CreatedAt          time.Time      `json:"created_at"`
 	UpdatedAt          time.Time      `json:"updated_at"`
 	Version            int32          `json:"version"`
+	DiscountAmount     pgtype.Numeric `json:"discount_amount"`
 }
 
 type InvoiceLine struct {
@@ -210,6 +228,7 @@ type InvoiceLine struct {
 	VatAmount            pgtype.Numeric `json:"vat_amount"`
 	LineTotal            pgtype.Numeric `json:"line_total"`
 	ServiceConsumptionID *uuid.UUID     `json:"service_consumption_id"`
+	DiscountAmount       pgtype.Numeric `json:"discount_amount"`
 }
 
 type InvoicePayment struct {
@@ -276,21 +295,23 @@ type PaymentAllocation struct {
 }
 
 type PaymentIntent struct {
-	ID             uuid.UUID      `json:"id"`
-	CustomerID     uuid.UUID      `json:"customer_id"`
-	BookingID      *uuid.UUID     `json:"booking_id"`
-	BookingGroupID *uuid.UUID     `json:"booking_group_id"`
-	TotalAmount    pgtype.Numeric `json:"total_amount"`
-	WalletAmount   pgtype.Numeric `json:"wallet_amount"`
-	BankAmount     pgtype.Numeric `json:"bank_amount"`
-	Currency       string         `json:"currency"`
-	BankReference  pgtype.Text    `json:"bank_reference"`
-	Status         string         `json:"status"`
-	ExpiresAt      time.Time      `json:"expires_at"`
-	IdempotencyKey string         `json:"idempotency_key"`
-	CreatedAt      time.Time      `json:"created_at"`
-	UpdatedAt      time.Time      `json:"updated_at"`
-	Version        int32          `json:"version"`
+	ID                     uuid.UUID      `json:"id"`
+	CustomerID             uuid.UUID      `json:"customer_id"`
+	BookingID              *uuid.UUID     `json:"booking_id"`
+	BookingGroupID         *uuid.UUID     `json:"booking_group_id"`
+	TotalAmount            pgtype.Numeric `json:"total_amount"`
+	WalletAmount           pgtype.Numeric `json:"wallet_amount"`
+	BankAmount             pgtype.Numeric `json:"bank_amount"`
+	Currency               string         `json:"currency"`
+	BankReference          pgtype.Text    `json:"bank_reference"`
+	Status                 string         `json:"status"`
+	ExpiresAt              time.Time      `json:"expires_at"`
+	IdempotencyKey         string         `json:"idempotency_key"`
+	CreatedAt              time.Time      `json:"created_at"`
+	UpdatedAt              time.Time      `json:"updated_at"`
+	Version                int32          `json:"version"`
+	PromotionApplicationID *uuid.UUID     `json:"promotion_application_id"`
+	FailureCode            pgtype.Text    `json:"failure_code"`
 }
 
 type Permission struct {
@@ -300,6 +321,43 @@ type Permission struct {
 	Description pgtype.Text `json:"description"`
 	IsSystem    bool        `json:"is_system"`
 	ArchivedAt  *time.Time  `json:"archived_at"`
+}
+
+type PromotionApplication struct {
+	ID               uuid.UUID      `json:"id"`
+	PromotionID      uuid.UUID      `json:"promotion_id"`
+	CustomerID       uuid.UUID      `json:"customer_id"`
+	Scope            string         `json:"scope"`
+	BookingID        *uuid.UUID     `json:"booking_id"`
+	BookingGroupID   *uuid.UUID     `json:"booking_group_id"`
+	InvoiceID        *uuid.UUID     `json:"invoice_id"`
+	Status           string         `json:"status"`
+	OriginalSubtotal pgtype.Numeric `json:"original_subtotal"`
+	DiscountAmount   pgtype.Numeric `json:"discount_amount"`
+	RuleSnapshot     []byte         `json:"rule_snapshot"`
+	ConsumedAt       *time.Time     `json:"consumed_at"`
+	CreatedAt        time.Time      `json:"created_at"`
+	UpdatedAt        time.Time      `json:"updated_at"`
+}
+
+type PromotionCode struct {
+	ID                 uuid.UUID   `json:"id"`
+	Code               string      `json:"code"`
+	Scope              string      `json:"scope"`
+	Description        string      `json:"description"`
+	DiscountType       string      `json:"discount_type"`
+	DiscountParams     []byte      `json:"discount_params"`
+	Constraints        []byte      `json:"constraints"`
+	ValidFrom          time.Time   `json:"valid_from"`
+	ValidUntil         time.Time   `json:"valid_until"`
+	MaxUses            pgtype.Int4 `json:"max_uses"`
+	MaxUsesPerCustomer pgtype.Int4 `json:"max_uses_per_customer"`
+	UsedCount          int32       `json:"used_count"`
+	Status             string      `json:"status"`
+	CreatedBy          uuid.UUID   `json:"created_by"`
+	CreatedAt          time.Time   `json:"created_at"`
+	UpdatedAt          time.Time   `json:"updated_at"`
+	Version            int32       `json:"version"`
 }
 
 type Refund struct {
@@ -526,4 +584,21 @@ type WalletLedgerEntry struct {
 	Note           pgtype.Text    `json:"note"`
 	CreatedBy      *uuid.UUID     `json:"created_by"`
 	CreatedAt      time.Time      `json:"created_at"`
+}
+
+type WalletTopupIntent struct {
+	ID                     uuid.UUID      `json:"id"`
+	CustomerID             uuid.UUID      `json:"customer_id"`
+	RequestedWalletAmount  pgtype.Numeric `json:"requested_wallet_amount"`
+	ExpectedTransferAmount pgtype.Numeric `json:"expected_transfer_amount"`
+	DepositMultiplier      int32          `json:"deposit_multiplier"`
+	CreditedWalletAmount   pgtype.Numeric `json:"credited_wallet_amount"`
+	Currency               string         `json:"currency"`
+	BankReference          string         `json:"bank_reference"`
+	Status                 string         `json:"status"`
+	ExpiresAt              time.Time      `json:"expires_at"`
+	IdempotencyKey         string         `json:"idempotency_key"`
+	CreatedAt              time.Time      `json:"created_at"`
+	UpdatedAt              time.Time      `json:"updated_at"`
+	Version                int32          `json:"version"`
 }

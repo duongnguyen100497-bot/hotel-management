@@ -17,6 +17,7 @@ import (
 	bookingapp "github.com/trandinh0506/hotel-management/backend/internal/modules/booking/application"
 	"github.com/trandinh0506/hotel-management/backend/internal/modules/wallet/domain"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/apperror"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/db"
 	platformhttp "github.com/trandinh0506/hotel-management/backend/internal/platform/http"
 )
 
@@ -239,15 +240,136 @@ func (s *Service) HandleSePayWebhook(ctx context.Context, authHeader string, raw
 			return pendingChildren[i].ID.String() < pendingChildren[j].ID.String()
 		})
 
-		// Capture active wallet hold if this is a split payment intent.
-		var captureLedgerID *uuid.UUID
-		if intent.WalletAmount.GreaterThan(decimal.Zero) {
-			hold, err := s.repo.GetWalletHoldByIntentIDForUpdate(txCtx, intent.ID)
+		paymentSources := buildPaymentSources(intent.WalletAmount, intent.BankAmount)
+		bookingIDs := make([]uuid.UUID, 0, len(pendingChildren))
+		for _, child := range pendingChildren {
+			bookingIDs = append(bookingIDs, child.ID)
+		}
+
+		var (
+			matchedReceipt   domain.BankReceipt
+			promoFailureCode string
+			splitHoldMissing bool
+		)
+
+		settleErr := db.WithinSavepoint(txCtx, func(spCtx context.Context) error {
+			// Capture active wallet hold if this is a split payment intent.
+			var captureLedgerID *uuid.UUID
+			if intent.WalletAmount.GreaterThan(decimal.Zero) {
+				hold, err := s.repo.GetWalletHoldByIntentIDForUpdate(spCtx, intent.ID)
+				if err != nil {
+					return err
+				}
+				if hold == nil || hold.Status != domain.WalletHoldStatusActive {
+					splitHoldMissing = true
+					return errAbortSavepoint
+				}
+				w, err := s.repo.GetWalletByIDForUpdate(spCtx, hold.WalletID)
+				if err != nil {
+					return err
+				}
+				newHeld := w.HeldBalance.Sub(hold.Amount)
+				updatedWallet, err := s.repo.UpdateWalletBalances(spCtx, w.ID, w.AvailableBalance, newHeld, now)
+				if err != nil {
+					return err
+				}
+				if _, err := s.repo.UpdateWalletHoldStatus(spCtx, hold.ID, domain.WalletHoldStatusCaptured, now); err != nil {
+					return err
+				}
+				iid := intent.ID
+				captureEntry, err := s.repo.InsertWalletLedgerEntry(spCtx, domain.LedgerEntry{
+					ID:             s.ids.NewUUID(),
+					WalletID:       w.ID,
+					EntryType:      domain.LedgerEntryPaymentCaptured,
+					Amount:         hold.Amount,
+					AvailableAfter: updatedWallet.AvailableBalance,
+					HeldAfter:      updatedWallet.HeldBalance,
+					ReferenceType:  "payment_intent",
+					ReferenceID:    &iid,
+					IdempotencyKey: "pi_capture:" + intent.ID.String(),
+					Note:           "wallet hold captured on sepay settlement",
+					CreatedAt:      now,
+				})
+				if err != nil {
+					return err
+				}
+				cid := captureEntry.ID
+				captureLedgerID = &cid
+			}
+
+			// Mark intent paid and bank receipt matched.
+			if _, err := s.repo.UpdatePaymentIntentStatus(spCtx, intent.ID, domain.PaymentIntentStatusPaid, now); err != nil {
+				return err
+			}
+			iid := intent.ID
+			mr, err := s.repo.UpdateBankReceiptOutcome(spCtx, receipt.ID, domain.BankReceiptStatusMatched, &iid, nil)
 			if err != nil {
 				return err
 			}
-			if hold == nil || hold.Status != domain.WalletHoldStatusActive {
-				// Defensive: if hold is missing/not active, cannot settle split intent; credit bank amount to wallet.
+			matchedReceipt = mr
+
+			// Allocate walletAmount + bankAmount across child bookings so each child's allocations sum to child.TotalAmount.
+			remainingWallet := intent.WalletAmount
+			rid := matchedReceipt.ID
+			for _, child := range pendingChildren {
+				walletPart := decimal.Zero
+				if remainingWallet.GreaterThan(decimal.Zero) {
+					if remainingWallet.GreaterThanOrEqual(child.TotalAmount) {
+						walletPart = child.TotalAmount
+					} else {
+						walletPart = remainingWallet
+					}
+					remainingWallet = remainingWallet.Sub(walletPart)
+					if _, err := s.repo.InsertPaymentAllocation(spCtx, domain.PaymentAllocation{
+						ID:                  s.ids.NewUUID(),
+						PaymentIntentID:     intent.ID,
+						BookingID:           child.ID,
+						WalletLedgerEntryID: captureLedgerID,
+						Amount:              walletPart,
+						Source:              domain.AllocationSourceWallet,
+						SettledAt:           now,
+					}); err != nil {
+						return err
+					}
+				}
+
+				sepayPart := child.TotalAmount.Sub(walletPart)
+				if sepayPart.GreaterThan(decimal.Zero) {
+					if _, err := s.repo.InsertPaymentAllocation(spCtx, domain.PaymentAllocation{
+						ID:              s.ids.NewUUID(),
+						PaymentIntentID: intent.ID,
+						BookingID:       child.ID,
+						BankReceiptID:   &rid,
+						Amount:          sepayPart,
+						Source:          domain.AllocationSourceSepay,
+						SettledAt:       now,
+					}); err != nil {
+						return err
+					}
+				}
+			}
+
+			// Confirm all target bookings + recompute group status + enqueue booking.confirmed outbox event.
+			if _, err := s.bookings.ConfirmPaidBookings(spCtx, bookingIDs, nil, "paid_via_sepay"); err != nil {
+				return err
+			}
+
+			// Consume promotion slot LAST (atomic check+increment). If exhausted/expired/customer-limit/invalid,
+			// roll back the savepoint so the outer TX can credit wallet, fail intent, and cancel booking immediately.
+			if s.promotions != nil && intent.PromotionApplicationID != nil {
+				if _, err := s.promotions.ConsumeRoomPromotionLocked(spCtx, target, paymentSources, now); err != nil {
+					if appErr, ok := apperror.As(err); ok {
+						promoFailureCode = appErr.Code
+						return errAbortSavepoint
+					}
+					return err
+				}
+			}
+			return nil
+		})
+
+		if settleErr != nil {
+			if splitHoldMissing {
 				finalReceipt, err := s.creditLateTransferLocked(txCtx, receipt, *intent, now)
 				if err != nil {
 					return err
@@ -255,96 +377,33 @@ func (s *Service) HandleSePayWebhook(ctx context.Context, authHeader string, raw
 				result = SePayWebhookResult{Success: true, Duplicate: false, Receipt: &finalReceipt}
 				return nil
 			}
-			w, err := s.repo.GetWalletByIDForUpdate(txCtx, hold.WalletID)
-			if err != nil {
-				return err
-			}
-			newHeld := w.HeldBalance.Sub(hold.Amount)
-			updatedWallet, err := s.repo.UpdateWalletBalances(txCtx, w.ID, w.AvailableBalance, newHeld, now)
-			if err != nil {
-				return err
-			}
-			if _, err := s.repo.UpdateWalletHoldStatus(txCtx, hold.ID, domain.WalletHoldStatusCaptured, now); err != nil {
-				return err
-			}
-			iid := intent.ID
-			captureEntry, err := s.repo.InsertWalletLedgerEntry(txCtx, domain.LedgerEntry{
-				ID:             s.ids.NewUUID(),
-				WalletID:       w.ID,
-				EntryType:      domain.LedgerEntryPaymentCaptured,
-				Amount:         hold.Amount,
-				AvailableAfter: updatedWallet.AvailableBalance,
-				HeldAfter:      updatedWallet.HeldBalance,
-				ReferenceType:  "payment_intent",
-				ReferenceID:    &iid,
-				IdempotencyKey: "pi_capture:" + intent.ID.String(),
-				Note:           "wallet hold captured on sepay settlement",
-				CreatedAt:      now,
-			})
-			if err != nil {
-				return err
-			}
-			cid := captureEntry.ID
-			captureLedgerID = &cid
-		}
-
-		// Mark intent paid and bank receipt matched.
-		if _, err := s.repo.UpdatePaymentIntentStatus(txCtx, intent.ID, domain.PaymentIntentStatusPaid, now); err != nil {
-			return err
-		}
-		iid := intent.ID
-		matchedReceipt, err := s.repo.UpdateBankReceiptOutcome(txCtx, receipt.ID, domain.BankReceiptStatusMatched, &iid, nil)
-		if err != nil {
-			return err
-		}
-
-		// Allocate walletAmount + bankAmount across child bookings so each child's allocations sum to child.TotalAmount.
-		remainingWallet := intent.WalletAmount
-		bookingIDs := make([]uuid.UUID, 0, len(pendingChildren))
-		rid := matchedReceipt.ID
-		for _, child := range pendingChildren {
-			bookingIDs = append(bookingIDs, child.ID)
-
-			walletPart := decimal.Zero
-			if remainingWallet.GreaterThan(decimal.Zero) {
-				if remainingWallet.GreaterThanOrEqual(child.TotalAmount) {
-					walletPart = child.TotalAmount
-				} else {
-					walletPart = remainingWallet
-				}
-				remainingWallet = remainingWallet.Sub(walletPart)
-				if _, err := s.repo.InsertPaymentAllocation(txCtx, domain.PaymentAllocation{
-					ID:                  s.ids.NewUUID(),
-					PaymentIntentID:     intent.ID,
-					BookingID:           child.ID,
-					WalletLedgerEntryID: captureLedgerID,
-					Amount:              walletPart,
-					Source:              domain.AllocationSourceWallet,
-					SettledAt:           now,
-				}); err != nil {
+			if promoFailureCode != "" {
+				// Release active wallet hold (if split payment) without changing intent status yet.
+				if err := s.releaseActiveWalletHoldLocked(txCtx, intent.ID, "released due to "+promoFailureCode, now); err != nil {
 					return err
 				}
-			}
-
-			sepayPart := child.TotalAmount.Sub(walletPart)
-			if sepayPart.GreaterThan(decimal.Zero) {
-				if _, err := s.repo.InsertPaymentAllocation(txCtx, domain.PaymentAllocation{
-					ID:              s.ids.NewUUID(),
-					PaymentIntentID: intent.ID,
-					BookingID:       child.ID,
-					BankReceiptID:   &rid,
-					Amount:          sepayPart,
-					Source:          domain.AllocationSourceSepay,
-					SettledAt:       now,
-				}); err != nil {
+				failedIntent, err := s.repo.FailPaymentIntent(txCtx, intent.ID, promoFailureCode, now)
+				if err != nil {
 					return err
 				}
+				if s.promotions != nil {
+					if err := s.promotions.ReleaseRoomPromotionLocked(txCtx, intent.BookingID, intent.BookingGroupID, now); err != nil {
+						return err
+					}
+				}
+				// Credit full transferred bank amount to customer wallet (via capWalletCredit + audit + email).
+				finalReceipt, err := s.creditLateTransferLocked(txCtx, receipt, failedIntent, now)
+				if err != nil {
+					return err
+				}
+				// Immediately cancel booking(s) and release rooms so customer can re-book.
+				if err := s.bookings.CancelPendingBookingsForSystem(txCtx, bookingIDs, promoFailureCode); err != nil {
+					return err
+				}
+				result = SePayWebhookResult{Success: true, Duplicate: false, Receipt: &finalReceipt}
+				return nil
 			}
-		}
-
-		// Confirm all target bookings + recompute group status + enqueue booking.confirmed outbox event.
-		if _, err := s.bookings.ConfirmPaidBookings(txCtx, bookingIDs, nil, "paid_via_sepay"); err != nil {
-			return err
+			return settleErr
 		}
 
 		if err := s.recordReceiptAudit(txCtx, matchedReceipt, "sepay.receipt_matched", map[string]any{
@@ -360,6 +419,43 @@ func (s *Service) HandleSePayWebhook(ctx context.Context, authHeader string, raw
 		return nil
 	})
 	return result, err
+}
+
+var errAbortSavepoint = fmt.Errorf("abort savepoint")
+
+func (s *Service) releaseActiveWalletHoldLocked(ctx context.Context, intentID uuid.UUID, note string, now time.Time) error {
+	hold, err := s.repo.GetWalletHoldByIntentIDForUpdate(ctx, intentID)
+	if err != nil || hold == nil || hold.Status != domain.WalletHoldStatusActive {
+		return err
+	}
+	w, err := s.repo.GetWalletByIDForUpdate(ctx, hold.WalletID)
+	if err != nil {
+		return err
+	}
+	newHeld := w.HeldBalance.Sub(hold.Amount)
+	newAvail := w.AvailableBalance.Add(hold.Amount)
+	updatedWallet, err := s.repo.UpdateWalletBalances(ctx, w.ID, newAvail, newHeld, now)
+	if err != nil {
+		return err
+	}
+	if _, err := s.repo.UpdateWalletHoldStatus(ctx, hold.ID, domain.WalletHoldStatusReleased, now); err != nil {
+		return err
+	}
+	iid := intentID
+	_, err = s.repo.InsertWalletLedgerEntry(ctx, domain.LedgerEntry{
+		ID:             s.ids.NewUUID(),
+		WalletID:       w.ID,
+		EntryType:      domain.LedgerEntryHoldReleased,
+		Amount:         hold.Amount,
+		AvailableAfter: updatedWallet.AvailableBalance,
+		HeldAfter:      updatedWallet.HeldBalance,
+		ReferenceType:  "payment_intent",
+		ReferenceID:    &iid,
+		IdempotencyKey: "pi_release:" + intentID.String(),
+		Note:           note,
+		CreatedAt:      now,
+	})
+	return err
 }
 
 func (s *Service) creditLateTransferLocked(ctx context.Context, receipt domain.BankReceipt, intent domain.PaymentIntent, now time.Time) (domain.BankReceipt, error) {
