@@ -75,7 +75,7 @@ services:
       - internal
 
   minio:
-    image: minio/minio:latest
+    image: ghcr.io/coollabsio/minio:latest
     container_name: hotel-minio
     restart: unless-stopped
     mem_limit: 512m
@@ -96,7 +96,7 @@ services:
       - internal
 
   minio-init:
-    image: minio/minio:latest
+    image: ghcr.io/coollabsio/minio:latest
     container_name: hotel-minio-init
     depends_on:
       minio:

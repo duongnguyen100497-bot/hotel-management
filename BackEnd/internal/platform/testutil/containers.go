@@ -189,7 +189,7 @@ func ApplyMigrations(ctx context.Context, pool *pgxpool.Pool, dir string) error 
 	return nil
 }
 
-// StartMinIO launches a minio/minio:latest container, creates the hotel-media bucket, and registers cleanup on t.
+// StartMinIO launches a MinIO container, creates the hotel-media bucket, and registers cleanup on t.
 func StartMinIO(t testing.TB) *MinIOTestEnv {
 	t.Helper()
 
@@ -203,7 +203,7 @@ func StartMinIO(t testing.TB) *MinIOTestEnv {
 	)
 
 	req := testcontainers.ContainerRequest{
-		Image:        "minio/minio:latest",
+		Image:        "ghcr.io/coollabsio/minio:latest",
 		ExposedPorts: []string{"9000/tcp"},
 		Env: map[string]string{
 			"MINIO_ROOT_USER":     accessKey,
