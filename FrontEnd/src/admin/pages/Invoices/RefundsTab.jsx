@@ -19,6 +19,7 @@ export default function RefundsTab() {
 
   const list = bookings || [];
   const selected = list.find((b) => b.id === bookingId);
+  const maxRefundable = selected ? parseMoney(selected.totalAmount) : 0;
 
   const submit = async (e) => {
     e.preventDefault();
@@ -29,6 +30,10 @@ export default function RefundsTab() {
     }
     if (amt <= 0) {
       toast.error('Số tiền hoàn phải lớn hơn 0');
+      return;
+    }
+    if (maxRefundable > 0 && amt > maxRefundable) {
+      toast.error(`Số tiền hoàn không được vượt quá số tiền đã thanh toán (${formatCurrency(maxRefundable)})`);
       return;
     }
     if (!reason.trim()) {
@@ -74,11 +79,13 @@ export default function RefundsTab() {
         <Input
           label="Số tiền hoàn (VND)"
           type="number"
-          min="1000"
-          step="10000"
+          min="1"
+          max={maxRefundable > 0 ? maxRefundable : undefined}
+          step="1"
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
-          placeholder="Ví dụ: 500000"
+          placeholder={maxRefundable > 0 ? `Nhập số tiền (tối đa ${formatCurrency(maxRefundable)})` : 'Ví dụ: 500000'}
+          hint={maxRefundable > 0 ? `Số tiền tối đa có thể hoàn: ${formatCurrency(maxRefundable)}` : undefined}
           required
         />
         <Textarea
