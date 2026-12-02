@@ -93,9 +93,15 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	defer cancelWorkers()
 
 	pool, err := db.NewPool(ctx, db.PoolConfig{
-		DatabaseURL: cfg.DatabaseURL,
-		MaxConns:    cfg.DBMaxConns,
-		MinConns:    cfg.DBMinConns,
+		DatabaseURL:        cfg.DatabaseURL,
+		MaxConns:           cfg.DBMaxConns,
+		MinConns:           cfg.DBMinConns,
+		StatementTimeout:   cfg.DBStatementTimeout,
+		LockTimeout:        cfg.DBLockTimeout,
+		IdleInTxTimeout:    cfg.DBIdleInTxTimeout,
+		SlowQueryThreshold: cfg.DBSlowQueryThresh,
+		ApplicationName:    "hotel-api",
+		Logger:             logger,
 	})
 	if err != nil {
 		return fmt.Errorf("init postgres pool: %w", err)
@@ -322,6 +328,8 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		Addr:              cfg.HTTPAddr,
 		Handler:           router,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 

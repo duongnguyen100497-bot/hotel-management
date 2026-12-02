@@ -23,6 +23,8 @@ func TestMapPgError(t *testing.T) {
 		{"exclusion_23P01", &pgconn.PgError{Code: db.CodeExclusionViolation}, apperror.CodeConflict},
 		{"serialization_40001", &pgconn.PgError{Code: db.CodeSerializationFail}, apperror.CodeConflict},
 		{"deadlock_40P01", &pgconn.PgError{Code: db.CodeDeadlockDetected}, apperror.CodeConflict},
+		{"lock_timeout_55P03", &pgconn.PgError{Code: db.CodeLockNotAvailable}, apperror.CodeConflict},
+		{"query_canceled_57014", &pgconn.PgError{Code: db.CodeQueryCanceled}, apperror.CodeServiceUnavailable},
 		{"fk_23503", &pgconn.PgError{Code: db.CodeForeignKeyViolation}, apperror.CodeValidationFailed},
 		{"check_23514", &pgconn.PgError{Code: db.CodeCheckViolation}, apperror.CodeValidationFailed},
 	}
@@ -45,6 +47,12 @@ func TestMapPgError(t *testing.T) {
 	}
 	if !db.IsRetryable(&pgconn.PgError{Code: db.CodeDeadlockDetected}) {
 		t.Error("40P01 should be retryable")
+	}
+	if !db.IsRetryable(&pgconn.PgError{Code: db.CodeLockNotAvailable}) {
+		t.Error("55P03 should be retryable")
+	}
+	if !db.IsQueryCanceled(&pgconn.PgError{Code: db.CodeQueryCanceled}) {
+		t.Error("57014 should match IsQueryCanceled")
 	}
 	if !db.IsExclusionViolation(&pgconn.PgError{Code: db.CodeExclusionViolation}) {
 		t.Error("23P01 should match IsExclusionViolation")

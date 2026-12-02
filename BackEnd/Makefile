@@ -1,4 +1,4 @@
-.PHONY: up down migrate-up migrate-down sqlc test run build bootstrap seed-demo
+.PHONY: up down migrate-up migrate-down sqlc test run build bootstrap seed-demo db-analyze
 
 DATABASE_URL ?= postgres://hotel:hotel_dev_pass@localhost:5432/hotel_management?sslmode=disable
 
@@ -43,3 +43,6 @@ seed-demo:
 
 run:
 	go run ./cmd/api
+
+db-analyze:
+	docker exec -i hotel-postgres psql -U "$${POSTGRES_USER:-hotel}" -d "$${POSTGRES_DB:-hotel_management}" < scripts/db-analyze.sql

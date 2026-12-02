@@ -28,9 +28,13 @@ type Config struct {
 	HotelLocation      *time.Location
 	UploadMaxBytes     int64
 
-	DatabaseURL string
-	DBMaxConns  int32
-	DBMinConns  int32
+	DatabaseURL        string
+	DBMaxConns         int32
+	DBMinConns         int32
+	DBStatementTimeout time.Duration
+	DBLockTimeout      time.Duration
+	DBIdleInTxTimeout  time.Duration
+	DBSlowQueryThresh  time.Duration
 
 	RedisURL string
 
@@ -71,6 +75,10 @@ func (c Config) LogValue() slog.Value {
 		slog.Int64("upload_max_bytes", c.UploadMaxBytes),
 		slog.Int("db_max_conns", int(c.DBMaxConns)),
 		slog.Int("db_min_conns", int(c.DBMinConns)),
+		slog.Duration("db_statement_timeout", c.DBStatementTimeout),
+		slog.Duration("db_lock_timeout", c.DBLockTimeout),
+		slog.Duration("db_idle_in_tx_timeout", c.DBIdleInTxTimeout),
+		slog.Duration("db_slow_query_threshold", c.DBSlowQueryThresh),
 		slog.Bool("minio_enabled", c.MinIOEnabled),
 		slog.String("minio_endpoint", c.MinIOEndpoint),
 		slog.String("minio_bucket", c.MinIOBucket),
@@ -127,6 +135,19 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		return d
 	}
 
+	getNonNegativeDuration := func(key string, fallback time.Duration) time.Duration {
+		v, ok := lookup(key)
+		if !ok || strings.TrimSpace(v) == "" {
+			return fallback
+		}
+		d, err := time.ParseDuration(strings.TrimSpace(v))
+		if err != nil || d < 0 {
+			errs = append(errs, fmt.Errorf("invalid duration for %s: %q", key, v))
+			return fallback
+		}
+		return d
+	}
+
 	getInt := func(key string, fallback int) int {
 		v, ok := lookup(key)
 		if !ok || strings.TrimSpace(v) == "" {
@@ -175,9 +196,13 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		FrontendBaseURL:       getString("FRONTEND_BASE_URL", "http://localhost:5173"),
 		HotelTimezone:         getString("HOTEL_TIMEZONE", "Asia/Ho_Chi_Minh"),
 		UploadMaxBytes:        getInt64("UPLOAD_MAX_BYTES", 5*1024*1024),
-		DatabaseURL:           requireString("DATABASE_URL"),
-		DBMaxConns:            int32(getInt("DB_MAX_CONNS", 20)),
-		DBMinConns:            int32(getInt("DB_MIN_CONNS", 2)),
+		DatabaseURL:        requireString("DATABASE_URL"),
+		DBMaxConns:         int32(getInt("DB_MAX_CONNS", 20)),
+		DBMinConns:         int32(getInt("DB_MIN_CONNS", 2)),
+		DBStatementTimeout: getDuration("DB_STATEMENT_TIMEOUT", 10*time.Second),
+		DBLockTimeout:      getDuration("DB_LOCK_TIMEOUT", 5*time.Second),
+		DBIdleInTxTimeout:  getDuration("DB_IDLE_IN_TX_TIMEOUT", 30*time.Second),
+		DBSlowQueryThresh:  getNonNegativeDuration("DB_SLOW_QUERY_THRESHOLD", 250*time.Millisecond),
 		RedisURL:              requireString("REDIS_URL"),
 		MinIOEnabled:          getBool("MINIO_ENABLED", true),
 		MinIOUseSSL:           getBool("MINIO_USE_SSL", false),
