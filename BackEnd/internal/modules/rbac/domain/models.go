@@ -52,6 +52,7 @@ func CanonicalPermissions() []string {
 		"property.read", "room_type.manage", "room.create", "room.update", "room.archive", "room.state.update",
 		"service.read", "service.manage",
 		"media.manage",
+		"promotion.manage",
 		"booking.read", "booking.create", "booking.confirm", "booking.cancel",
 		"wallet.read", "wallet.deposit",
 		"payment.read", "payment.record", "payment.reconcile", "payment.refund",
