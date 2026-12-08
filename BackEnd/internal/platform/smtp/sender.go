@@ -73,10 +73,28 @@ func (c *Client) Send(ctx context.Context, msg Message) error {
 	rawMail := buildMIMEMessage(fromAddr, toAddr, msg)
 	addr := net.JoinHostPort(c.cfg.Host, strconv.Itoa(c.cfg.Port))
 
-	dialer := net.Dialer{Timeout: c.cfg.DialTimeout}
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return fmt.Errorf("dial smtp %s: %w", addr, err)
+	tlsCfg := &tls.Config{
+		ServerName: c.cfg.Host,
+		MinVersion: tls.VersionTLS12,
+	}
+	if strings.EqualFold(c.cfg.Host, "localhost") || c.cfg.Host == "127.0.0.1" {
+		tlsCfg.InsecureSkipVerify = true
+	}
+
+	netDialer := &net.Dialer{Timeout: c.cfg.DialTimeout}
+	var conn net.Conn
+	if c.cfg.Port == 465 {
+		// Port 465 uses implicit TLS (SMTPS) immediately upon connection.
+		tlsDialer := &tls.Dialer{NetDialer: netDialer, Config: tlsCfg}
+		conn, err = tlsDialer.DialContext(ctx, "tcp", addr)
+		if err != nil {
+			return fmt.Errorf("dial smtps %s: %w", addr, err)
+		}
+	} else {
+		conn, err = netDialer.DialContext(ctx, "tcp", addr)
+		if err != nil {
+			return fmt.Errorf("dial smtp %s: %w", addr, err)
+		}
 	}
 	defer conn.Close()
 
@@ -92,18 +110,13 @@ func (c *Client) Send(ctx context.Context, msg Message) error {
 	}
 	defer client.Close()
 
-	if ok, _ := client.Extension("STARTTLS"); ok {
-		tlsCfg := &tls.Config{
-			ServerName: c.cfg.Host,
-			MinVersion: tls.VersionTLS12,
-		}
-		if strings.EqualFold(c.cfg.Host, "localhost") || c.cfg.Host == "127.0.0.1" {
-			tlsCfg.InsecureSkipVerify = true
-		}
-		if err := client.StartTLS(tlsCfg); err != nil {
-			// Local Mailpit without TLS cert may advertise or not advertise STARTTLS; only fail if auth is configured.
-			if c.cfg.Username != "" {
-				return fmt.Errorf("smtp starttls: %w", err)
+	if c.cfg.Port != 465 {
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err := client.StartTLS(tlsCfg); err != nil {
+				// Local Mailpit without TLS cert may advertise or not advertise STARTTLS; only fail if auth is configured.
+				if c.cfg.Username != "" {
+					return fmt.Errorf("smtp starttls: %w", err)
+				}
 			}
 		}
 	}
@@ -157,6 +170,7 @@ func buildMIMEMessage(fromAddr, toAddr string, msg Message) []byte {
 	var b strings.Builder
 	b.WriteString("From: " + fromAddr + "\r\n")
 	b.WriteString("To: " + toAddr + "\r\n")
+	b.WriteString("Date: " + time.Now().UTC().Format(time.RFC1123Z) + "\r\n")
 	b.WriteString("Subject: " + encodedSubject + "\r\n")
 	if msg.MessageID != "" {
 		cleanID := strings.ReplaceAll(strings.ReplaceAll(msg.MessageID, "\r", ""), "\n", "")

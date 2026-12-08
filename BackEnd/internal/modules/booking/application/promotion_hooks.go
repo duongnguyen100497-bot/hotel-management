@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"sort"
 
@@ -134,7 +135,19 @@ func (s *Service) CancelPendingBookingsForSystem(ctx context.Context, bookingIDs
 				}
 			}
 			if s.outbox != nil {
+				email := ""
+				displayName := ""
+				if s.customers != nil {
+					if cust, err := s.customers.GetCustomerByID(txCtx, updated.CustomerID); err == nil {
+						email = cust.Email
+						displayName = cust.FullName
+					}
+				}
 				payload, _ := json.Marshal(map[string]any{
+					"email":              email,
+					"displayName":        displayName,
+					"subject":            fmt.Sprintf("Thông báo hủy đặt phòng (%s) — Grand Saigon Hotel", updated.ReferenceCode),
+					"summary":            fmt.Sprintf("Đặt phòng %s của quý khách đã bị hủy (%s).", updated.ReferenceCode, reason),
 					"bookingId":          updated.ID.String(),
 					"referenceCode":      updated.ReferenceCode,
 					"customerId":         updated.CustomerID.String(),
