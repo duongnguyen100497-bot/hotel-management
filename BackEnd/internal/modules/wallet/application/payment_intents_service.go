@@ -108,9 +108,7 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, actor auth.Principal,
 		if existing, err := s.repo.GetPaymentIntentByCustomerIdempotencyKey(txCtx, target.CustomerID, rawKey); err != nil {
 			return err
 		} else if existing != nil {
-			if existing.BankAmount.GreaterThan(decimal.Zero) {
-				existing.ReceivingAccount = s.sepay.ReceivingAccount
-			}
+			s.attachPaymentIntentBankInfo(existing)
 			allocs, err := s.repo.ListPaymentAllocationsByIntentID(txCtx, existing.ID)
 			if err != nil {
 				return err
@@ -318,7 +316,7 @@ func (s *Service) CreatePaymentIntent(ctx context.Context, actor auth.Principal,
 			}
 			return err
 		}
-		intent.ReceivingAccount = s.sepay.ReceivingAccount
+		s.attachPaymentIntentBankInfo(&intent)
 
 		// Mode 3: Split payment — reserve walletAmount into held_balance.
 		if params.WalletAmount.GreaterThan(decimal.Zero) {
@@ -462,13 +460,20 @@ func (s *Service) GetPaymentIntent(ctx context.Context, actor auth.Principal, in
 		if !isStaff && found.CustomerID != actorCustomerID {
 			return apperror.Forbidden("you do not own this payment intent")
 		}
-		if found.BankAmount.GreaterThan(decimal.Zero) {
-			found.ReceivingAccount = s.sepay.ReceivingAccount
-		}
+		s.attachPaymentIntentBankInfo(&found)
 		intent = found
 		return nil
 	})
 	return intent, err
+}
+
+func (s *Service) attachPaymentIntentBankInfo(intent *domain.PaymentIntent) {
+	if intent == nil || !intent.BankAmount.GreaterThan(decimal.Zero) {
+		return
+	}
+	intent.ReceivingAccount = s.sepay.ReceivingAccount
+	intent.BankCode = s.sepay.BankCode
+	intent.AccountName = s.sepay.AccountName
 }
 
 func buildPaymentSources(walletAmount, bankAmount decimal.Decimal) []promotionapp.PaymentSource {
@@ -541,9 +546,7 @@ func (s *Service) GetActivePaymentIntent(ctx context.Context, actor auth.Princip
 				}
 				continue
 			}
-			if intent.BankAmount.GreaterThan(decimal.Zero) {
-				intent.ReceivingAccount = s.sepay.ReceivingAccount
-			}
+			s.attachPaymentIntentBankInfo(&intent)
 			found := intent
 			active = &found
 			break

@@ -13,7 +13,7 @@ import useFetch from '../../shared/hooks/useFetch.js';
 import useDocumentTitle from '../hooks/useDocumentTitle.js';
 import customerBookingService from '../services/customerBookingService.js';
 import invoiceService from '../../shared/services/invoiceService.js';
-import walletService, { buildDemoSepayCommand } from '../../shared/services/walletService.js';
+import walletService, { buildDemoSepayCommand, buildVietQrUrl } from '../../shared/services/walletService.js';
 import { CUSTOMER_ROUTES } from '../routes/paths.js';
 import { PAYMENT_STATUS } from '../../shared/utils/constants.js';
 import { STATUS_TABS, bookingGrandTotal, cancelEligibility, normalizeBookingStatus } from '../utils/bookingRules.js';
@@ -102,6 +102,11 @@ function PayPendingModal({ booking, onClose, onPaid }) {
   const [loadingIntent, setLoadingIntent] = useState(true);
   const [intent, setIntent] = useState(null);
   const [copied, setCopied] = useState('');
+  const [qrFailed, setQrFailed] = useState(false);
+
+  useEffect(() => {
+    setQrFailed(false);
+  }, [intent?.id]);
 
   const loadWallet = useCallback(() => walletService.getWallet().catch(() => null), []);
   const { data: wallet, loading: walletLoading, reload: reloadWallet } = useFetch(loadWallet);
@@ -227,45 +232,76 @@ function PayPendingModal({ booking, onClose, onPaid }) {
           <Loader2 size={16} className="animate-spin" />
           Đang kiểm tra mã thanh toán hiện có…
         </div>
-      ) : intent ? (
-        <div className="space-y-3 text-sm">
-          <p className="rounded-xl bg-amber-50 px-3 py-2 text-amber-800">
-            Vui lòng chuyển khoản chính xác thông tin dưới đây để hệ thống tự động xác nhận đặt phòng:
-          </p>
-          <dl className="divide-y divide-slate-100">
-            <Kv k="Tài khoản nhận" v={<span className="font-mono font-bold">{intent.receivingAccount || '0000000000'}</span>} />
-            <Kv k="Số tiền" v={<strong className="text-accent">{formatCurrency(intent.bankAmount)}</strong>} />
-            <Kv
-              k="Nội dung CK"
-              v={
-                <span className="inline-flex items-center gap-2">
-                  <strong className="font-mono text-brand">{intent.bankReference}</strong>
-                  <button type="button" onClick={() => copyText(intent.bankReference, 'ref')} className="rounded border px-2 py-0.5 text-xs">
-                    {copied === 'ref' ? <Check size={12} className="inline text-success" /> : <Copy size={12} className="inline" />}
-                  </button>
-                </span>
-              }
-            />
-            {intent.expiresAt && <Kv k="Hết hạn lúc" v={formatDateTime(intent.expiresAt)} />}
-          </dl>
-          {intent.walletAmount > 0 && (
-            <p className="text-xs text-slate-600">
-              Đã tạm giữ <strong className="text-brand">{formatCurrency(intent.walletAmount)}</strong> từ ví của bạn. Nếu muốn đổi phương thức, bấm <strong>Hủy mã & đổi phương thức</strong> để hoàn lại tiền tạm giữ vào ví.
+      ) : intent ? (() => {
+        const qrUrl = intent.bankAmount > 0
+          ? buildVietQrUrl({
+              bankCode: intent.bankCode || 'VCB',
+              receivingAccount: intent.receivingAccount || '0000000000',
+              amount: intent.bankAmount,
+              reference: intent.bankReference,
+              accountName: intent.accountName || '',
+            })
+          : '';
+        return (
+          <div className="space-y-3 text-sm">
+            <p className="rounded-xl bg-amber-50 px-3 py-2 text-amber-800">
+              Quét mã VietQR hoặc chuyển khoản chính xác thông tin dưới đây để hệ thống tự động xác nhận đặt phòng:
             </p>
-          )}
-          <div>
-            <button
-              type="button"
-              onClick={() => copyText(buildDemoSepayCommand(intent), 'demo')}
-              title={buildDemoSepayCommand(intent)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-brand hover:border-accent hover:text-accent"
-            >
-              {copied === 'demo' ? <Check size={13} className="text-success" /> : <Copy size={13} />}
-              {copied === 'demo' ? 'Đã chép lệnh demo SePay' : 'Copy lệnh demo SePay'}
-            </button>
+            {qrUrl && !qrFailed && (
+              <div className="flex flex-col items-center rounded-2xl border border-slate-100 bg-surface p-3">
+                <img
+                  src={qrUrl}
+                  alt={`Mã QR thanh toán ${intent.bankReference}`}
+                  onError={() => setQrFailed(true)}
+                  className="max-h-56 w-auto rounded-xl bg-white p-1 shadow-soft"
+                />
+              </div>
+            )}
+            <dl className="divide-y divide-slate-100">
+              <Kv
+                k="Ngân hàng / Số TK"
+                v={
+                  <span className="inline-flex flex-col items-end">
+                    <span className="font-mono font-bold text-brand">
+                      {intent.bankCode || 'VCB'} · {intent.receivingAccount || '0000000000'}
+                    </span>
+                    {intent.accountName && <span className="text-xs text-muted">{intent.accountName}</span>}
+                  </span>
+                }
+              />
+              <Kv k="Số tiền" v={<strong className="text-accent">{formatCurrency(intent.bankAmount)}</strong>} />
+              <Kv
+                k="Nội dung CK"
+                v={
+                  <span className="inline-flex items-center gap-2">
+                    <strong className="font-mono text-brand">{intent.bankReference}</strong>
+                    <button type="button" onClick={() => copyText(intent.bankReference, 'ref')} className="rounded border px-2 py-0.5 text-xs">
+                      {copied === 'ref' ? <Check size={12} className="inline text-success" /> : <Copy size={12} className="inline" />}
+                    </button>
+                  </span>
+                }
+              />
+              {intent.expiresAt && <Kv k="Hết hạn lúc" v={formatDateTime(intent.expiresAt)} />}
+            </dl>
+            {intent.walletAmount > 0 && (
+              <p className="text-xs text-slate-600">
+                Đã tạm giữ <strong className="text-brand">{formatCurrency(intent.walletAmount)}</strong> từ ví của bạn. Nếu muốn đổi phương thức, bấm <strong>Hủy mã & đổi phương thức</strong> để hoàn lại tiền tạm giữ vào ví.
+              </p>
+            )}
+            <div>
+              <button
+                type="button"
+                onClick={() => copyText(buildDemoSepayCommand(intent), 'demo')}
+                title={buildDemoSepayCommand(intent)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-brand hover:border-accent hover:text-accent"
+              >
+                {copied === 'demo' ? <Check size={13} className="text-success" /> : <Copy size={13} />}
+                {copied === 'demo' ? 'Đã chép lệnh demo SePay' : 'Copy lệnh demo SePay'}
+              </button>
+            </div>
           </div>
-        </div>
-      ) : (
+        );
+      })() : (
         <div className="space-y-4">
           <div className="flex items-center justify-between rounded-xl bg-surface px-4 py-3 text-sm">
             <span className="text-muted">Số tiền cần thanh toán</span>
