@@ -23,6 +23,7 @@ import SearchBooking from '../components/SearchBooking.jsx';
 import BookingStepper from '../components/BookingStepper.jsx';
 import PriceSummary from '../components/PriceSummary.jsx';
 import RoomPickerGrid from '../components/RoomPickerGrid.jsx';
+import VietQrCard from '../components/VietQrCard.jsx';
 import { TextField } from '../components/FormControls.jsx';
 import { EmptyBlock, ErrorBlock } from '../components/States.jsx';
 import { useCustomerAuth } from '../contexts/CustomerAuthContext.jsx';
@@ -37,7 +38,7 @@ import customerBookingService, {
   toNationalityCode,
   validateGuest,
 } from '../services/customerBookingService.js';
-import walletService, { buildDemoSepayCommand, buildVietQrUrl } from '../../shared/services/walletService.js';
+import walletService, { buildDemoSepayCommand } from '../../shared/services/walletService.js';
 import { createIdempotencyKey } from '../../shared/services/api.js';
 import { BOOKING_POLICY } from '../data/bookingPolicy.js';
 import { CUSTOMER_ROUTES } from '../routes/paths.js';
@@ -196,11 +197,7 @@ export default function Booking() {
   // Kết quả (Bước 5)
   const [outcome, setOutcome] = useState(null); // { ok, bookingResult?, intent?, status?, message? }
   const [checkingStatus, setCheckingStatus] = useState(false);
-  const [qrFailed, setQrFailed] = useState(false);
-
-  useEffect(() => {
-    setQrFailed(false);
-  }, [outcome?.intent?.id]);
+  const pollingInFlightRef = useRef(false);
 
   const holdTimer = useCountdown(hold?.expiresAt);
   const intentTimer = useCountdown(outcome?.intent?.expiresAt);
@@ -332,35 +329,65 @@ export default function Booking() {
   };
 
   const checkPaymentStatus = useCallback(async (silent = false) => {
-    if (!outcome?.bookingResult || checkingStatus) return;
+    if (!outcome?.bookingResult || pollingInFlightRef.current) return;
+    pollingInFlightRef.current = true;
     if (!silent) setCheckingStatus(true);
     try {
-      // Poll payment intent first to catch failed + failureCode (e.g. PROMOTION_EXHAUSTED).
+      // Kiểm tra trực tiếp trạng thái PaymentIntent trước; tránh gọi trùng GET /bookings/:id mỗi nhịp polling.
       if (outcome.intent?.id) {
         const latestIntent = await customerBookingService.getPaymentIntent(outcome.intent.id).catch(() => null);
-        if (latestIntent?.status === 'failed') {
-          setOutcome((prev) => ({
-            ...prev,
-            status: 'cancelled',
-            intent: latestIntent,
-          }));
-          if (!silent) {
-            toast.error('Thanh toán không thành công do mã giảm giá đã hết lượt. Tiền đã được cộng vào ví của bạn.');
+        if (latestIntent) {
+          if (latestIntent.status === 'paid') {
+            setOutcome((prev) => ({
+              ...prev,
+              status: 'confirmed',
+              intent: latestIntent,
+            }));
+            toast.success('Đã nhận thanh toán! Đặt phòng của bạn đã được xác nhận.');
+            return;
           }
-          return;
+          if (latestIntent.status === 'failed') {
+            setOutcome((prev) => ({
+              ...prev,
+              status: 'cancelled',
+              intent: latestIntent,
+            }));
+            if (!silent) {
+              toast.error('Thanh toán không thành công do mã giảm giá đã hết lượt. Tiền đã được cộng vào ví của bạn.');
+            }
+            return;
+          }
+          if (latestIntent.status === 'expired' || latestIntent.status === 'cancelled') {
+            setOutcome((prev) => ({
+              ...prev,
+              intent: latestIntent,
+            }));
+            if (!silent) {
+              toast.info('Mã chuyển khoản đã hết hạn hoặc bị hủy.');
+            }
+            return;
+          }
+          // Khi đang chờ chuyển khoản (awaiting_bank_transfer) và là polling ngầm, không cần gọi thêm GET /bookings/:id.
+          if (silent) {
+            return;
+          }
         }
       }
 
+      // Chỉ gọi GET /bookings/:id khi người dùng chủ động bấm nút kiểm tra (hoặc không có intent.id).
       const res = await customerBookingService.getBookingStatus({
         bookingId: outcome.bookingResult.bookingId,
         bookingGroupId: outcome.bookingResult.bookingGroupId,
       });
       const isConfirmed = res.status === 'confirmed' || res.status === 'checked_in';
-      setOutcome((prev) => ({
-        ...prev,
-        status: res.status,
-        intent: isConfirmed ? { ...prev.intent, status: 'paid' } : prev.intent,
-      }));
+      setOutcome((prev) => {
+        if (prev?.status === res.status && !isConfirmed) return prev;
+        return {
+          ...prev,
+          status: res.status,
+          intent: isConfirmed ? { ...prev.intent, status: 'paid' } : prev.intent,
+        };
+      });
       if (isConfirmed) {
         toast.success('Đã nhận thanh toán! Đặt phòng của bạn đã được xác nhận.');
       } else if (!silent) {
@@ -369,21 +396,24 @@ export default function Booking() {
     } catch (e) {
       if (!silent) toast.error(e.message || 'Không thể kiểm tra trạng thái.');
     } finally {
+      pollingInFlightRef.current = false;
       if (!silent) setCheckingStatus(false);
     }
-  }, [outcome?.bookingResult, outcome?.intent?.id, checkingStatus, toast]);
+  }, [outcome?.bookingResult, outcome?.intent?.id, toast]);
 
-  // Tự động polling trạng thái SePay intent ở Bước 5 để phát hiện paid hoặc failed (PROMOTION_EXHAUSTED)
+  // Tự động kiểm tra trạng thái SePay intent ở Bước 5 mỗi 5s (dừng ngay khi đã paid/failed/expired/cancelled hoặc tab ẩn)
+  const intentTerminal = ['paid', 'failed', 'expired', 'cancelled'].includes(outcome?.intent?.status);
   useEffect(() => {
     if (step !== 5 || !outcome?.ok || !outcome?.intent?.id) return undefined;
-    if (outcome.intent.status === 'paid' || outcome.intent.status === 'failed' || outcome.status === 'confirmed') {
+    if (intentTerminal || outcome.status === 'confirmed' || intentTimer.expired) {
       return undefined;
     }
     const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       checkPaymentStatus(true);
-    }, 4000);
+    }, 5000);
     return () => clearInterval(timer);
-  }, [step, outcome?.ok, outcome?.intent?.id, outcome?.intent?.status, outcome?.status, checkPaymentStatus]);
+  }, [step, outcome?.ok, outcome?.intent?.id, outcome?.status, intentTerminal, intentTimer.expired, checkPaymentStatus]);
 
   // Tự động chuyển về trang đặt phòng khi SePay thất bại vì mã giảm giá hết lượt
   const promoFailedInStep5 =
@@ -722,93 +752,78 @@ export default function Booking() {
             </div>
 
             {/* Hướng dẫn chuyển khoản SePay nếu chưa paid */}
-            {!isPaid && intent && intent.bankAmount > 0 && (() => {
-              const qrUrl = buildVietQrUrl({
-                bankCode: intent.bankCode || 'VCB',
-                receivingAccount: intent.receivingAccount || '0000000000',
-                amount: intent.bankAmount,
-                reference: intent.bankReference,
-                accountName: intent.accountName || '',
-              });
-              return (
-                <div className="mt-7 rounded-2xl border-2 border-accent/30 bg-accent-soft/40 p-6">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="flex items-center gap-2 text-base font-bold text-brand">
-                      <Landmark size={18} className="text-accent" /> Thông tin chuyển khoản SePay
-                    </h2>
-                    {intent.expiresAt && (
-                      <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${intentTimer.expired ? 'bg-red-100 text-danger' : 'bg-white text-brand shadow-soft'}`}>
-                        <Clock size={13} /> {intentTimer.expired ? 'Đã hết hạn' : `Còn ${intentTimer.label}`}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className={`mt-4 grid gap-5 ${qrUrl && !qrFailed ? 'sm:grid-cols-[220px_1fr] sm:items-start' : ''}`}>
-                    {qrUrl && !qrFailed && (
-                      <div className="flex flex-col items-center rounded-2xl border border-slate-100 bg-white p-3 shadow-soft">
-                        <img
-                          src={qrUrl}
-                          alt={`Mã QR thanh toán ${intent.bankReference}`}
-                          onError={() => setQrFailed(true)}
-                          className="max-h-56 w-auto rounded-xl"
-                        />
-                        <p className="mt-2 text-center text-xs text-muted">
-                          Quét mã VietQR bằng ứng dụng ngân hàng
-                        </p>
-                      </div>
-                    )}
-
-                    <dl className="space-y-3 text-sm">
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-4 py-3">
-                        <div>
-                          <dt className="text-xs text-muted">Ngân hàng / Số tài khoản thụ hưởng</dt>
-                          <dd className="font-mono text-base font-bold text-brand">
-                            {intent.bankCode || 'VCB'} · {intent.receivingAccount || '0000000000'}
-                          </dd>
-                          {intent.accountName && (
-                            <p className="mt-0.5 text-xs font-medium text-slate-600">{intent.accountName}</p>
-                          )}
-                        </div>
-                        <CopyButton value={intent.receivingAccount || '0000000000'} />
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-4 py-3">
-                        <div>
-                          <dt className="text-xs text-muted">Số tiền cần chuyển (chính xác)</dt>
-                          <dd className="text-lg font-extrabold text-accent">{formatCurrency(intent.bankAmount)}</dd>
-                        </div>
-                        <CopyButton value={Math.round(intent.bankAmount)} />
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-4 py-3">
-                        <div>
-                          <dt className="text-xs text-muted">Nội dung chuyển khoản (bắt buộc giữ nguyên)</dt>
-                          <dd className="font-mono text-lg font-extrabold tracking-wider text-brand">{intent.bankReference}</dd>
-                        </div>
-                        <CopyButton value={intent.bankReference} />
-                      </div>
-                    </dl>
-                  </div>
-
-                  {intent.walletAmount > 0 && (
-                    <p className="mt-3 text-xs text-slate-600">
-                      Đã tạm giữ <strong className="text-brand">{formatCurrency(intent.walletAmount)}</strong> từ ví của bạn. Khoản này sẽ tự động tất toán khi nhận đủ chuyển khoản.
-                    </p>
+            {!isPaid && intent && intent.bankAmount > 0 && (
+              <div className="mt-7 rounded-2xl border-2 border-accent/30 bg-accent-soft/40 p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="flex items-center gap-2 text-base font-bold text-brand">
+                    <Landmark size={18} className="text-accent" /> Thông tin chuyển khoản SePay
+                  </h2>
+                  {intent.expiresAt && (
+                    <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${intentTimer.expired ? 'bg-red-100 text-danger' : 'bg-white text-brand shadow-soft'}`}>
+                      <Clock size={13} /> {intentTimer.expired ? 'Đã hết hạn' : `Còn ${intentTimer.label}`}
+                    </span>
                   )}
-
-                  {/* Banner cảnh báo bắt buộc vị trí #3: màn QR / chuyển khoản SePay */}
-                  {(outcome.hadPromotion || intent.promotionApplicationId) && (
-                    <PromotionRevalidationBanner className="mt-4" />
-                  )}
-
-                  <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-                    <CopyButton value={buildDemoSepayCommand(intent)} label="Copy lệnh demo SePay" />
-                    <button type="button" className="c-btn-primary c-btn-sm" onClick={() => checkPaymentStatus(false)} disabled={checkingStatus}>
-                      {checkingStatus ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
-                      Kiểm tra trạng thái thanh toán
-                    </button>
-                  </div>
                 </div>
-              );
-            })()}
+
+                <div className="mt-4 grid gap-5 sm:grid-cols-[232px_1fr] sm:items-start">
+                  <VietQrCard
+                    bankCode={intent.bankCode || 'VCB'}
+                    receivingAccount={intent.receivingAccount || '0000000000'}
+                    amount={intent.bankAmount}
+                    reference={intent.bankReference}
+                    accountName={intent.accountName || ''}
+                  />
+
+                  <dl className="space-y-3 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-4 py-3">
+                      <div>
+                        <dt className="text-xs text-muted">Ngân hàng / Số tài khoản thụ hưởng</dt>
+                        <dd className="font-mono text-base font-bold text-brand">
+                          {intent.bankCode || 'VCB'} · {intent.receivingAccount || '0000000000'}
+                        </dd>
+                        {intent.accountName && (
+                          <p className="mt-0.5 text-xs font-medium text-slate-600">{intent.accountName}</p>
+                        )}
+                      </div>
+                      <CopyButton value={intent.receivingAccount || '0000000000'} />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-4 py-3">
+                      <div>
+                        <dt className="text-xs text-muted">Số tiền cần chuyển (chính xác)</dt>
+                        <dd className="text-lg font-extrabold text-accent">{formatCurrency(intent.bankAmount)}</dd>
+                      </div>
+                      <CopyButton value={Math.round(intent.bankAmount)} />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-4 py-3">
+                      <div>
+                        <dt className="text-xs text-muted">Nội dung chuyển khoản (bắt buộc giữ nguyên)</dt>
+                        <dd className="font-mono text-lg font-extrabold tracking-wider text-brand">{intent.bankReference}</dd>
+                      </div>
+                      <CopyButton value={intent.bankReference} />
+                    </div>
+                  </dl>
+                </div>
+
+                {intent.walletAmount > 0 && (
+                  <p className="mt-3 text-xs text-slate-600">
+                    Đã tạm giữ <strong className="text-brand">{formatCurrency(intent.walletAmount)}</strong> từ ví của bạn. Khoản này sẽ tự động tất toán khi nhận đủ chuyển khoản.
+                  </p>
+                )}
+
+                {/* Banner cảnh báo bắt buộc vị trí #3: màn QR / chuyển khoản SePay */}
+                {(outcome.hadPromotion || intent.promotionApplicationId) && (
+                  <PromotionRevalidationBanner className="mt-4" />
+                )}
+
+                <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+                  <CopyButton value={buildDemoSepayCommand(intent)} label="Copy lệnh demo SePay" />
+                  <button type="button" className="c-btn-primary c-btn-sm" onClick={() => checkPaymentStatus(false)} disabled={checkingStatus}>
+                    {checkingStatus ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
+                    Kiểm tra trạng thái thanh toán
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="mt-7 rounded-2xl bg-surface p-5">
               <p className="text-sm text-muted">{br.mode === 'group' ? 'Mã đặt phòng nhóm' : 'Mã đặt phòng'}</p>

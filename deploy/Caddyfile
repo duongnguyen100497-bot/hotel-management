@@ -46,9 +46,10 @@
 		file_server
 	}
 
-	# React SPA fallback
+	# React SPA fallback (no-cache so browsers/CDN always pick up new deploys immediately)
 	handle {
 		root * /srv/frontend
+		header Cache-Control "no-cache"
 		try_files {path} /index.html
 		file_server
 	}
