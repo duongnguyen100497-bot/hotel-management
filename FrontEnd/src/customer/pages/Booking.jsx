@@ -1256,7 +1256,7 @@ export default function Booking() {
                           type="number"
                           min="1000"
                           max={Math.min(availableBalance, Math.max(0, totalPayable - 1000))}
-                          step="10000"
+                          step="1"
                           value={splitWalletInput}
                           onChange={(e) => setSplitWalletInput(e.target.value)}
                           placeholder="Nhập số tiền trừ từ ví (VND)"

@@ -137,7 +137,7 @@ export default function CustomerDetailModal({ customer, onClose, onEdit, onDelet
             <input
               type="number"
               min="1000"
-              step="10000"
+              step="1"
               value={depositAmount}
               onChange={(e) => setDepositAmount(e.target.value)}
               placeholder="Số tiền nạp (VND)"
