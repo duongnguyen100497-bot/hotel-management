@@ -160,7 +160,11 @@ func buildMIMEMessage(fromAddr, toAddr string, msg Message) []byte {
 	b.WriteString("Subject: " + encodedSubject + "\r\n")
 	if msg.MessageID != "" {
 		cleanID := strings.ReplaceAll(strings.ReplaceAll(msg.MessageID, "\r", ""), "\n", "")
-		b.WriteString("Message-ID: <" + cleanID + "@hotel.local>\r\n")
+		domain := "grandsaigonhotels.store"
+		if _, after, ok := strings.Cut(fromAddr, "@"); ok && strings.TrimSpace(after) != "" {
+			domain = strings.TrimSpace(after)
+		}
+		b.WriteString("Message-ID: <" + cleanID + "@" + domain + ">\r\n")
 	}
 	b.WriteString("MIME-Version: 1.0\r\n")
 

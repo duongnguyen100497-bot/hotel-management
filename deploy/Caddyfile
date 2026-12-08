@@ -1,7 +1,15 @@
+{
+	email {$ACME_EMAIL:support@grandsaigonhotels.store}
+}
+
 # SITE_ADDRESS is loaded from .env on the VPS:
-# - With a domain (recommended, auto-HTTPS via Let's Encrypt): SITE_ADDRESS=hotel.yourdomain.com
-# - Without a domain yet (HTTP only by IP):                    SITE_ADDRESS=:80
-{$SITE_ADDRESS::80} {
+# - With domain (auto-HTTPS via Let's Encrypt): SITE_ADDRESS=grandsaigonhotels.store
+# - Without a domain yet (HTTP only by IP):     SITE_ADDRESS=:80
+# If you also point a www DNS A/CNAME record to the VPS, uncomment the redirect below:
+# www.grandsaigonhotels.store {
+# 	redir https://grandsaigonhotels.store{uri} permanent
+# }
+{$SITE_ADDRESS:grandsaigonhotels.store} {
 	encode zstd gzip
 
 	header {

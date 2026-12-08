@@ -4,10 +4,10 @@ import api from '../services/api.js';
 const SettingsContext = createContext(null);
 
 const DEFAULT_BACKEND_HOTEL = {
-  name: 'Grand Navy Hotel',
+  name: 'Grand Saigon Hotel',
   address: '123 Đường Trần Phú, Quận 1, TP. Hồ Chí Minh',
   phone: '028 3822 1234',
-  email: 'contact@grandnavy.vn',
+  email: 'support@grandsaigonhotels.store',
   timezone: 'Asia/Ho_Chi_Minh',
   currency: 'VND',
   checkInTime: '14:00',
