@@ -168,6 +168,11 @@ jobs:
 
             docker compose -f docker-compose.prod.yml pull api frontend
 
+            # Keep local :latest tags synced with DEPLOY_TAG so manual `docker compose up -d` on VPS never rolls back to a stale image
+            OWNER_LOWER="$(echo "${GHCR_OWNER:-trandinh0506}" | tr '[:upper:]' '[:lower:]')"
+            docker tag "ghcr.io/${OWNER_LOWER}/hotel-management/backend:${DEPLOY_TAG}" "ghcr.io/${OWNER_LOWER}/hotel-management/backend:latest"
+            docker tag "ghcr.io/${OWNER_LOWER}/hotel-management/frontend:${DEPLOY_TAG}" "ghcr.io/${OWNER_LOWER}/hotel-management/frontend:latest"
+
             # Ensure DB, Redis, and MinIO are healthy before running migrations
             docker compose -f docker-compose.prod.yml up -d --wait postgres redis minio
             docker compose -f docker-compose.prod.yml up -d minio-init
