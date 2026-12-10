@@ -255,10 +255,30 @@ func (d *EmailDispatcher) handleGenericNotification(defaultSubject string) Handl
 		if subject == "" {
 			subject = defaultSubject
 		}
+		name := strings.TrimSpace(p.DisplayName)
+		if name == "" {
+			name = "Quý khách"
+		}
+		summary := strings.TrimSpace(p.Summary)
+		if summary == "" {
+			summary = subject
+		}
+		textBody := fmt.Sprintf("Xin chào %s,\n\n%s\n\nXem chi tiết tại: %s\n\nTrân trọng,\nGrand Saigon Hotel\n", name, summary, d.frontendBaseURL)
+		htmlBody := fmt.Sprintf(
+			"<p>Xin chào <strong>%s</strong>,</p>"+
+				"<p>%s</p>"+
+				"<p>Xem chi tiết đặt phòng tại: <a href=\"%s\">%s</a></p>"+
+				"<p>Trân trọng,<br/>Grand Saigon Hotel</p>",
+			html.EscapeString(name),
+			html.EscapeString(summary),
+			html.EscapeString(d.frontendBaseURL),
+			html.EscapeString(d.frontendBaseURL),
+		)
 		if err := d.sender.Send(ctx, smtp.Message{
 			To:        p.Email,
 			Subject:   subject,
-			TextBody:  p.Summary,
+			TextBody:  textBody,
+			HTMLBody:  htmlBody,
 			MessageID: evt.ID.String(),
 		}); err != nil {
 			return err

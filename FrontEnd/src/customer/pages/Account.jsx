@@ -241,7 +241,7 @@ function WalletTab() {
             label="Số tiền (VND)"
             type="number"
             min="1000"
-            step="10000"
+            step="1"
             value={withdrawAmount}
             onChange={(e) => { setWithdrawAmount(e.target.value); setWithdrawError(''); }}
             placeholder="500000"

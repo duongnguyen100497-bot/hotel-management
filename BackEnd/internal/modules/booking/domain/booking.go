@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/apperror"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/validate"
 )
 
 // BookingStatus represents the lifecycle state of an individual booking.
@@ -380,12 +381,28 @@ func (g *GuestSnapshot) NormalizeAndValidate(prefix string) error {
 	var fields []apperror.FieldError
 	if g.FullName == "" {
 		fields = append(fields, apperror.FieldError{Field: p + "fullName", Message: "fullName is required"})
+	} else if validate.ExceedsMaxRunes(g.FullName, validate.MaxNameLength) {
+		fields = append(fields, apperror.FieldError{Field: p + "fullName", Message: fmt.Sprintf("must be at most %d characters", validate.MaxNameLength)})
 	}
-	if g.Phone == "" {
-		fields = append(fields, apperror.FieldError{Field: p + "phone", Message: "phone is required"})
+	normPhone, phoneErr := validate.NormalizeAndValidatePhone(g.Phone)
+	if phoneErr != nil {
+		fields = append(fields, apperror.FieldError{Field: p + "phone", Message: phoneErr.Error()})
+	} else {
+		g.Phone = normPhone
 	}
-	if len(g.NationalityCode) > 8 {
-		fields = append(fields, apperror.FieldError{Field: p + "nationalityCode", Message: "must be at most 8 characters"})
+	if g.Email != "" {
+		normEmail, emailErr := validate.NormalizeAndValidateEmail(g.Email)
+		if emailErr != nil {
+			fields = append(fields, apperror.FieldError{Field: p + "email", Message: emailErr.Error()})
+		} else {
+			g.Email = normEmail
+		}
+	}
+	if validate.ExceedsMaxRunes(g.NationalityCode, validate.MaxNationalityLength) {
+		fields = append(fields, apperror.FieldError{Field: p + "nationalityCode", Message: fmt.Sprintf("must be at most %d characters", validate.MaxNationalityLength)})
+	}
+	if validate.ExceedsMaxRunes(g.SpecialRequest, validate.MaxSpecialRequestLength) {
+		fields = append(fields, apperror.FieldError{Field: p + "specialRequest", Message: fmt.Sprintf("must be at most %d characters", validate.MaxSpecialRequestLength)})
 	}
 	if len(fields) > 0 {
 		return apperror.Validation("invalid representative guest", fields...)

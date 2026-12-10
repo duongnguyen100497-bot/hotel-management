@@ -23,6 +23,7 @@ import SearchBooking from '../components/SearchBooking.jsx';
 import BookingStepper from '../components/BookingStepper.jsx';
 import PriceSummary from '../components/PriceSummary.jsx';
 import RoomPickerGrid from '../components/RoomPickerGrid.jsx';
+import VietQrCard from '../components/VietQrCard.jsx';
 import { TextField } from '../components/FormControls.jsx';
 import { EmptyBlock, ErrorBlock } from '../components/States.jsx';
 import { useCustomerAuth } from '../contexts/CustomerAuthContext.jsx';
@@ -196,6 +197,7 @@ export default function Booking() {
   // Kết quả (Bước 5)
   const [outcome, setOutcome] = useState(null); // { ok, bookingResult?, intent?, status?, message? }
   const [checkingStatus, setCheckingStatus] = useState(false);
+  const pollingInFlightRef = useRef(false);
 
   const holdTimer = useCountdown(hold?.expiresAt);
   const intentTimer = useCountdown(outcome?.intent?.expiresAt);
@@ -327,35 +329,65 @@ export default function Booking() {
   };
 
   const checkPaymentStatus = useCallback(async (silent = false) => {
-    if (!outcome?.bookingResult || checkingStatus) return;
+    if (!outcome?.bookingResult || pollingInFlightRef.current) return;
+    pollingInFlightRef.current = true;
     if (!silent) setCheckingStatus(true);
     try {
-      // Poll payment intent first to catch failed + failureCode (e.g. PROMOTION_EXHAUSTED).
+      // Kiểm tra trực tiếp trạng thái PaymentIntent trước; tránh gọi trùng GET /bookings/:id mỗi nhịp polling.
       if (outcome.intent?.id) {
         const latestIntent = await customerBookingService.getPaymentIntent(outcome.intent.id).catch(() => null);
-        if (latestIntent?.status === 'failed') {
-          setOutcome((prev) => ({
-            ...prev,
-            status: 'cancelled',
-            intent: latestIntent,
-          }));
-          if (!silent) {
-            toast.error('Thanh toán không thành công do mã giảm giá đã hết lượt. Tiền đã được cộng vào ví của bạn.');
+        if (latestIntent) {
+          if (latestIntent.status === 'paid') {
+            setOutcome((prev) => ({
+              ...prev,
+              status: 'confirmed',
+              intent: latestIntent,
+            }));
+            toast.success('Đã nhận thanh toán! Đặt phòng của bạn đã được xác nhận.');
+            return;
           }
-          return;
+          if (latestIntent.status === 'failed') {
+            setOutcome((prev) => ({
+              ...prev,
+              status: 'cancelled',
+              intent: latestIntent,
+            }));
+            if (!silent) {
+              toast.error('Thanh toán không thành công do mã giảm giá đã hết lượt. Tiền đã được cộng vào ví của bạn.');
+            }
+            return;
+          }
+          if (latestIntent.status === 'expired' || latestIntent.status === 'cancelled') {
+            setOutcome((prev) => ({
+              ...prev,
+              intent: latestIntent,
+            }));
+            if (!silent) {
+              toast.info('Mã chuyển khoản đã hết hạn hoặc bị hủy.');
+            }
+            return;
+          }
+          // Khi đang chờ chuyển khoản (awaiting_bank_transfer) và là polling ngầm, không cần gọi thêm GET /bookings/:id.
+          if (silent) {
+            return;
+          }
         }
       }
 
+      // Chỉ gọi GET /bookings/:id khi người dùng chủ động bấm nút kiểm tra (hoặc không có intent.id).
       const res = await customerBookingService.getBookingStatus({
         bookingId: outcome.bookingResult.bookingId,
         bookingGroupId: outcome.bookingResult.bookingGroupId,
       });
       const isConfirmed = res.status === 'confirmed' || res.status === 'checked_in';
-      setOutcome((prev) => ({
-        ...prev,
-        status: res.status,
-        intent: isConfirmed ? { ...prev.intent, status: 'paid' } : prev.intent,
-      }));
+      setOutcome((prev) => {
+        if (prev?.status === res.status && !isConfirmed) return prev;
+        return {
+          ...prev,
+          status: res.status,
+          intent: isConfirmed ? { ...prev.intent, status: 'paid' } : prev.intent,
+        };
+      });
       if (isConfirmed) {
         toast.success('Đã nhận thanh toán! Đặt phòng của bạn đã được xác nhận.');
       } else if (!silent) {
@@ -364,21 +396,24 @@ export default function Booking() {
     } catch (e) {
       if (!silent) toast.error(e.message || 'Không thể kiểm tra trạng thái.');
     } finally {
+      pollingInFlightRef.current = false;
       if (!silent) setCheckingStatus(false);
     }
-  }, [outcome?.bookingResult, outcome?.intent?.id, checkingStatus, toast]);
+  }, [outcome?.bookingResult, outcome?.intent?.id, toast]);
 
-  // Tự động polling trạng thái SePay intent ở Bước 5 để phát hiện paid hoặc failed (PROMOTION_EXHAUSTED)
+  // Tự động kiểm tra trạng thái SePay intent ở Bước 5 mỗi 5s (dừng ngay khi đã paid/failed/expired/cancelled hoặc tab ẩn)
+  const intentTerminal = ['paid', 'failed', 'expired', 'cancelled'].includes(outcome?.intent?.status);
   useEffect(() => {
     if (step !== 5 || !outcome?.ok || !outcome?.intent?.id) return undefined;
-    if (outcome.intent.status === 'paid' || outcome.intent.status === 'failed' || outcome.status === 'confirmed') {
+    if (intentTerminal || outcome.status === 'confirmed' || intentTimer.expired) {
       return undefined;
     }
     const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       checkPaymentStatus(true);
-    }, 4000);
+    }, 5000);
     return () => clearInterval(timer);
-  }, [step, outcome?.ok, outcome?.intent?.id, outcome?.intent?.status, outcome?.status, checkPaymentStatus]);
+  }, [step, outcome?.ok, outcome?.intent?.id, outcome?.status, intentTerminal, intentTimer.expired, checkPaymentStatus]);
 
   // Tự động chuyển về trang đặt phòng khi SePay thất bại vì mã giảm giá hết lượt
   const promoFailedInStep5 =
@@ -730,29 +765,44 @@ export default function Booking() {
                   )}
                 </div>
 
-                <dl className="mt-4 space-y-3 text-sm">
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-4 py-3">
-                    <div>
-                      <dt className="text-xs text-muted">Số tài khoản thụ hưởng</dt>
-                      <dd className="font-mono text-base font-bold text-brand">{intent.receivingAccount || '0000000000'}</dd>
+                <div className="mt-4 grid gap-5 sm:grid-cols-[232px_1fr] sm:items-start">
+                  <VietQrCard
+                    bankCode={intent.bankCode || 'VCB'}
+                    receivingAccount={intent.receivingAccount || '0000000000'}
+                    amount={intent.bankAmount}
+                    reference={intent.bankReference}
+                    accountName={intent.accountName || ''}
+                  />
+
+                  <dl className="space-y-3 text-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-4 py-3">
+                      <div>
+                        <dt className="text-xs text-muted">Ngân hàng / Số tài khoản thụ hưởng</dt>
+                        <dd className="font-mono text-base font-bold text-brand">
+                          {intent.bankCode || 'VCB'} · {intent.receivingAccount || '0000000000'}
+                        </dd>
+                        {intent.accountName && (
+                          <p className="mt-0.5 text-xs font-medium text-slate-600">{intent.accountName}</p>
+                        )}
+                      </div>
+                      <CopyButton value={intent.receivingAccount || '0000000000'} />
                     </div>
-                    <CopyButton value={intent.receivingAccount || '0000000000'} />
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-4 py-3">
-                    <div>
-                      <dt className="text-xs text-muted">Số tiền cần chuyển (chính xác)</dt>
-                      <dd className="text-lg font-extrabold text-accent">{formatCurrency(intent.bankAmount)}</dd>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-4 py-3">
+                      <div>
+                        <dt className="text-xs text-muted">Số tiền cần chuyển (chính xác)</dt>
+                        <dd className="text-lg font-extrabold text-accent">{formatCurrency(intent.bankAmount)}</dd>
+                      </div>
+                      <CopyButton value={Math.round(intent.bankAmount)} />
                     </div>
-                    <CopyButton value={Math.round(intent.bankAmount)} />
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-4 py-3">
-                    <div>
-                      <dt className="text-xs text-muted">Nội dung chuyển khoản (bắt buộc giữ nguyên)</dt>
-                      <dd className="font-mono text-lg font-extrabold tracking-wider text-brand">{intent.bankReference}</dd>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-4 py-3">
+                      <div>
+                        <dt className="text-xs text-muted">Nội dung chuyển khoản (bắt buộc giữ nguyên)</dt>
+                        <dd className="font-mono text-lg font-extrabold tracking-wider text-brand">{intent.bankReference}</dd>
+                      </div>
+                      <CopyButton value={intent.bankReference} />
                     </div>
-                    <CopyButton value={intent.bankReference} />
-                  </div>
-                </dl>
+                  </dl>
+                </div>
 
                 {intent.walletAmount > 0 && (
                   <p className="mt-3 text-xs text-slate-600">
@@ -1206,7 +1256,7 @@ export default function Booking() {
                           type="number"
                           min="1000"
                           max={Math.min(availableBalance, Math.max(0, totalPayable - 1000))}
-                          step="10000"
+                          step="1"
                           value={splitWalletInput}
                           onChange={(e) => setSplitWalletInput(e.target.value)}
                           placeholder="Nhập số tiền trừ từ ví (VND)"

@@ -80,6 +80,16 @@ export function buildVietQrUrl({ bankCode = 'VCB', receivingAccount = '000000000
   return `https://img.vietqr.io/image/${bank}-${acc}-compact2.png?${params.toString()}`;
 }
 
+export function buildSepayQrUrl({ bankCode = 'VCB', receivingAccount = '0000000000', amount = 0, reference = '' } = {}) {
+  const params = new URLSearchParams();
+  params.set('acc', String(receivingAccount || '0000000000').trim());
+  params.set('bank', String(bankCode || 'VCB').trim());
+  if (amount > 0) params.set('amount', String(Math.round(amount)));
+  if (reference) params.set('des', String(reference).trim());
+  params.set('template', 'compact');
+  return `https://qr.sepay.vn/img?${params.toString()}`;
+}
+
 export function buildDemoSepayCommand(intent) {
   const ref = String(intent?.bankReference || '').trim();
   const amount = Math.round(parseMoney(intent?.expectedTransferAmount ?? intent?.bankAmount ?? 0));

@@ -560,7 +560,19 @@ func (s *Service) ConfirmPaidBookings(ctx context.Context, bookingIDs []uuid.UUI
 			}
 
 			if s.outbox != nil {
+				email := ""
+				displayName := ""
+				if s.customers != nil {
+					if cust, err := s.customers.GetCustomerByID(txCtx, updated.CustomerID); err == nil {
+						email = cust.Email
+						displayName = cust.FullName
+					}
+				}
 				payload, _ := json.Marshal(map[string]any{
+					"email":         email,
+					"displayName":   displayName,
+					"subject":       fmt.Sprintf("Xác nhận đặt phòng thành công (%s) — Grand Saigon Hotel", updated.ReferenceCode),
+					"summary":       fmt.Sprintf("Đặt phòng %s của quý khách đã được xác nhận thành công. Nhận phòng: %s, Trả phòng: %s. Tổng thanh toán: %s %s.", updated.ReferenceCode, updated.CheckIn, updated.CheckOut, updated.TotalAmount.String(), updated.Currency),
 					"bookingId":     updated.ID.String(),
 					"referenceCode": updated.ReferenceCode,
 					"customerId":    updated.CustomerID.String(),

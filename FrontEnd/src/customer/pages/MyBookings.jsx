@@ -6,6 +6,7 @@ import Photo from '../components/Photo.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import { EmptyBlock, ErrorBlock } from '../components/States.jsx';
 import Modal from '../components/Modal.jsx';
+import VietQrCard from '../components/VietQrCard.jsx';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import { useSettings } from '../../shared/contexts/SettingsContext.jsx';
 import { useToast } from '../../shared/contexts/ToastContext.jsx';
@@ -230,10 +231,30 @@ function PayPendingModal({ booking, onClose, onPaid }) {
       ) : intent ? (
         <div className="space-y-3 text-sm">
           <p className="rounded-xl bg-amber-50 px-3 py-2 text-amber-800">
-            Vui lòng chuyển khoản chính xác thông tin dưới đây để hệ thống tự động xác nhận đặt phòng:
+            Quét mã VietQR hoặc chuyển khoản chính xác thông tin dưới đây để hệ thống tự động xác nhận đặt phòng:
           </p>
+          {intent.bankAmount > 0 && (
+            <VietQrCard
+              bankCode={intent.bankCode || 'VCB'}
+              receivingAccount={intent.receivingAccount || '0000000000'}
+              amount={intent.bankAmount}
+              reference={intent.bankReference}
+              accountName={intent.accountName || ''}
+              className="bg-surface"
+            />
+          )}
           <dl className="divide-y divide-slate-100">
-            <Kv k="Tài khoản nhận" v={<span className="font-mono font-bold">{intent.receivingAccount || '0000000000'}</span>} />
+            <Kv
+              k="Ngân hàng / Số TK"
+              v={
+                <span className="inline-flex flex-col items-end">
+                  <span className="font-mono font-bold text-brand">
+                    {intent.bankCode || 'VCB'} · {intent.receivingAccount || '0000000000'}
+                  </span>
+                  {intent.accountName && <span className="text-xs text-muted">{intent.accountName}</span>}
+                </span>
+              }
+            />
             <Kv k="Số tiền" v={<strong className="text-accent">{formatCurrency(intent.bankAmount)}</strong>} />
             <Kv
               k="Nội dung CK"

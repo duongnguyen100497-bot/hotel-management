@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 	"encoding/json"
-	"net/mail"
+	"fmt"
 	"strings"
 	"time"
 
@@ -16,6 +16,7 @@ import (
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/db"
 	platformhttp "github.com/trandinh0506/hotel-management/backend/internal/platform/http"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/id"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/validate"
 )
 
 // Exported application-level aliases for cross-module callers.
@@ -253,6 +254,23 @@ func (s *Service) RegisterCustomer(ctx context.Context, params RegisterCustomerP
 			Message: "display name is required",
 		})
 	}
+	if validate.ExceedsMaxRunes(displayName, validate.MaxNameLength) {
+		return AuthTokens{}, apperror.Validation("invalid display name", apperror.FieldError{
+			Field:   "displayName",
+			Message: fmt.Sprintf("must be at most %d characters", validate.MaxNameLength),
+		})
+	}
+	phone := strings.TrimSpace(params.Phone)
+	if phone != "" {
+		normalizedPhone, err := validate.NormalizeAndValidatePhone(phone)
+		if err != nil {
+			return AuthTokens{}, apperror.Validation("invalid phone", apperror.FieldError{
+				Field:   "phone",
+				Message: err.Error(),
+			})
+		}
+		phone = normalizedPhone
+	}
 	if err := auth.ValidatePasswordPolicy(params.Password); err != nil {
 		return AuthTokens{}, err
 	}
@@ -280,7 +298,7 @@ func (s *Service) RegisterCustomer(ctx context.Context, params RegisterCustomerP
 			return err
 		}
 		if s.customerHook != nil {
-			if err := s.customerHook.OnCustomerRegistered(txCtx, user, strings.TrimSpace(params.Phone)); err != nil {
+			if err := s.customerHook.OnCustomerRegistered(txCtx, user, phone); err != nil {
 				return err
 			}
 		}
@@ -1163,19 +1181,12 @@ func (s *Service) BumpAuthVersion(ctx context.Context, userIDs ...uuid.UUID) err
 }
 
 func normalizeEmail(raw string) (string, error) {
-	trimmed := strings.ToLower(strings.TrimSpace(raw))
-	if trimmed == "" {
+	normalized, err := validate.NormalizeAndValidateEmail(raw)
+	if err != nil {
 		return "", apperror.Validation("invalid email", apperror.FieldError{
 			Field:   "email",
-			Message: "email is required",
+			Message: err.Error(),
 		})
 	}
-	addr, err := mail.ParseAddress(trimmed)
-	if err != nil || addr.Address != trimmed || !strings.Contains(trimmed, "@") {
-		return "", apperror.Validation("invalid email", apperror.FieldError{
-			Field:   "email",
-			Message: "must be a valid email address",
-		})
-	}
-	return trimmed, nil
+	return normalized, nil
 }

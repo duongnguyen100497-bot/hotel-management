@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Clock, Copy, Landmark, Loader2, RefreshCw } from 'lucide-react';
 import Modal from './Modal.jsx';
+import VietQrCard from './VietQrCard.jsx';
 import { FormAlert, TextField } from './FormControls.jsx';
 import { useSettings } from '../../shared/contexts/SettingsContext.jsx';
 import { useToast } from '../../shared/contexts/ToastContext.jsx';
@@ -8,7 +9,6 @@ import walletService, {
   MAX_WALLET_BALANCE,
   MIN_REAL_DEPOSIT_AMOUNT,
   buildDemoSepayCommand,
-  buildVietQrUrl,
 } from '../../shared/services/walletService.js';
 import { formatCurrency, formatDateTime, parseMoney } from '../../shared/utils/formatters.js';
 
@@ -43,7 +43,6 @@ export default function TopupWalletModal({ open, wallet, onClose, onSuccess }) {
   const [cancelling, setCancelling] = useState(false);
   const [checking, setChecking] = useState(false);
   const [copiedKey, setCopiedKey] = useState('');
-  const [qrFailed, setQrFailed] = useState(false);
 
   const timer = useCountdown(intent?.expiresAt);
 
@@ -161,15 +160,6 @@ export default function TopupWalletModal({ open, wallet, onClose, onSuccess }) {
   };
 
   const demoCmd = intent ? buildDemoSepayCommand(intent) : '';
-  const qrUrl = intent
-    ? buildVietQrUrl({
-        bankCode: intent.bankCode || 'VCB',
-        receivingAccount: intent.receivingAccount || '0000000000',
-        amount: intent.expectedTransferAmount,
-        reference: intent.bankReference,
-        accountName: intent.accountName || '',
-      })
-    : '';
 
   return (
     <Modal
@@ -218,16 +208,14 @@ export default function TopupWalletModal({ open, wallet, onClose, onSuccess }) {
             )}
           </div>
 
-          {qrUrl && !qrFailed && (
-            <div className="flex justify-center rounded-2xl border border-slate-100 bg-surface p-3">
-              <img
-                src={qrUrl}
-                alt={`Mã QR nạp ví ${intent.bankReference}`}
-                onError={() => setQrFailed(true)}
-                className="max-h-56 w-auto rounded-xl bg-white p-1 shadow-soft"
-              />
-            </div>
-          )}
+          <VietQrCard
+            bankCode={intent.bankCode || 'VCB'}
+            receivingAccount={intent.receivingAccount || '0000000000'}
+            amount={intent.expectedTransferAmount}
+            reference={intent.bankReference}
+            accountName={intent.accountName || ''}
+            className="bg-surface"
+          />
 
           <dl className="divide-y divide-slate-100">
             <div className="flex justify-between gap-4 py-2">

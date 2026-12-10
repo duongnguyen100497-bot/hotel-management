@@ -241,7 +241,7 @@ export default function InvoiceDetailModal({ invoice, onClose, onPaid }) {
                 type="number"
                 min="1"
                 max={Math.round(remaining)}
-                step="1000"
+                step="1"
                 value={amountInput}
                 onChange={(e) => setAmountInput(e.target.value)}
                 disabled={paying}

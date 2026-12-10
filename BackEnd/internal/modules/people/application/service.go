@@ -24,6 +24,7 @@ import (
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/db"
 	platformhttp "github.com/trandinh0506/hotel-management/backend/internal/platform/http"
 	"github.com/trandinh0506/hotel-management/backend/internal/platform/id"
+	"github.com/trandinh0506/hotel-management/backend/internal/platform/validate"
 )
 
 // Exported application-level aliases for cross-module callers.
@@ -271,22 +272,26 @@ func (s *Service) CreateEmployee(ctx context.Context, actor auth.Principal, para
 		return domain.Employee{}, err
 	}
 	fullName := strings.TrimSpace(params.FullName)
-	phone := strings.TrimSpace(params.Phone)
-	email := strings.ToLower(strings.TrimSpace(params.Email))
 	position := strings.TrimSpace(params.PositionTitle)
 
 	var fields []apperror.FieldError
 	if fullName == "" {
 		fields = append(fields, apperror.FieldError{Field: "fullName", Message: "fullName is required"})
+	} else if validate.ExceedsMaxRunes(fullName, validate.MaxNameLength) {
+		fields = append(fields, apperror.FieldError{Field: "fullName", Message: fmt.Sprintf("must be at most %d characters", validate.MaxNameLength)})
 	}
-	if phone == "" {
-		fields = append(fields, apperror.FieldError{Field: "phone", Message: "phone is required"})
+	phone, phoneErr := validate.NormalizeAndValidatePhone(params.Phone)
+	if phoneErr != nil {
+		fields = append(fields, apperror.FieldError{Field: "phone", Message: phoneErr.Error()})
 	}
-	if email == "" {
-		fields = append(fields, apperror.FieldError{Field: "email", Message: "email is required"})
+	email, emailErr := validate.NormalizeAndValidateEmail(params.Email)
+	if emailErr != nil {
+		fields = append(fields, apperror.FieldError{Field: "email", Message: emailErr.Error()})
 	}
 	if position == "" {
 		fields = append(fields, apperror.FieldError{Field: "positionTitle", Message: "positionTitle is required"})
+	} else if validate.ExceedsMaxRunes(position, validate.MaxTitleLength) {
+		fields = append(fields, apperror.FieldError{Field: "positionTitle", Message: fmt.Sprintf("must be at most %d characters", validate.MaxTitleLength)})
 	}
 	if len(fields) > 0 {
 		return domain.Employee{}, apperror.Validation("invalid employee payload", fields...)
@@ -524,17 +529,32 @@ func (s *Service) UpdateEmployee(ctx context.Context, actor auth.Principal, para
 		if err != nil {
 			return err
 		}
+		var fields []apperror.FieldError
 		fullName := strings.TrimSpace(params.FullName)
 		if fullName == "" {
 			fullName = before.FullName
+		} else if validate.ExceedsMaxRunes(fullName, validate.MaxNameLength) {
+			fields = append(fields, apperror.FieldError{Field: "fullName", Message: fmt.Sprintf("must be at most %d characters", validate.MaxNameLength)})
 		}
 		phone := strings.TrimSpace(params.Phone)
 		if phone == "" {
 			phone = before.Phone
+		} else {
+			normPhone, err := validate.NormalizeAndValidatePhone(phone)
+			if err != nil {
+				fields = append(fields, apperror.FieldError{Field: "phone", Message: err.Error()})
+			} else {
+				phone = normPhone
+			}
 		}
 		position := strings.TrimSpace(params.PositionTitle)
 		if position == "" {
 			position = before.PositionTitle
+		} else if validate.ExceedsMaxRunes(position, validate.MaxTitleLength) {
+			fields = append(fields, apperror.FieldError{Field: "positionTitle", Message: fmt.Sprintf("must be at most %d characters", validate.MaxTitleLength)})
+		}
+		if len(fields) > 0 {
+			return apperror.Validation("invalid employee payload", fields...)
 		}
 
 		after, err := s.repo.UpdateEmployeeOptimistic(txCtx, params.ID, fullName, phone, position, params.ExpectedVersion, now)
@@ -738,13 +758,37 @@ func (s *Service) CreateWalkInCustomer(ctx context.Context, actor auth.Principal
 		return domain.Customer{}, err
 	}
 	fullName := strings.TrimSpace(params.FullName)
-	phone := strings.TrimSpace(params.Phone)
+	nationality := strings.ToUpper(strings.TrimSpace(params.NationalityCode))
+	govID := strings.TrimSpace(params.GovernmentID)
+	address := strings.TrimSpace(params.Address)
+
 	var fields []apperror.FieldError
 	if fullName == "" {
 		fields = append(fields, apperror.FieldError{Field: "fullName", Message: "fullName is required"})
+	} else if validate.ExceedsMaxRunes(fullName, validate.MaxNameLength) {
+		fields = append(fields, apperror.FieldError{Field: "fullName", Message: fmt.Sprintf("must be at most %d characters", validate.MaxNameLength)})
 	}
-	if phone == "" {
-		fields = append(fields, apperror.FieldError{Field: "phone", Message: "phone is required"})
+	phone, phoneErr := validate.NormalizeAndValidatePhone(params.Phone)
+	if phoneErr != nil {
+		fields = append(fields, apperror.FieldError{Field: "phone", Message: phoneErr.Error()})
+	}
+	email := strings.ToLower(strings.TrimSpace(params.Email))
+	if email != "" {
+		normEmail, err := validate.NormalizeAndValidateEmail(email)
+		if err != nil {
+			fields = append(fields, apperror.FieldError{Field: "email", Message: err.Error()})
+		} else {
+			email = normEmail
+		}
+	}
+	if validate.ExceedsMaxRunes(nationality, validate.MaxNationalityLength) {
+		fields = append(fields, apperror.FieldError{Field: "nationalityCode", Message: fmt.Sprintf("must be at most %d characters", validate.MaxNationalityLength)})
+	}
+	if validate.ExceedsMaxRunes(govID, validate.MaxGovernmentIDLength) {
+		fields = append(fields, apperror.FieldError{Field: "governmentId", Message: fmt.Sprintf("must be at most %d characters", validate.MaxGovernmentIDLength)})
+	}
+	if validate.ExceedsMaxRunes(address, validate.MaxAddressLength) {
+		fields = append(fields, apperror.FieldError{Field: "address", Message: fmt.Sprintf("must be at most %d characters", validate.MaxAddressLength)})
 	}
 	if len(fields) > 0 {
 		return domain.Customer{}, apperror.Validation("invalid customer payload", fields...)
@@ -758,10 +802,10 @@ func (s *Service) CreateWalkInCustomer(ctx context.Context, actor auth.Principal
 			UserID:          nil,
 			FullName:        fullName,
 			Phone:           phone,
-			Email:           strings.ToLower(strings.TrimSpace(params.Email)),
-			NationalityCode: strings.ToUpper(strings.TrimSpace(params.NationalityCode)),
-			GovernmentID:    strings.TrimSpace(params.GovernmentID),
-			Address:         strings.TrimSpace(params.Address),
+			Email:           email,
+			NationalityCode: nationality,
+			GovernmentID:    govID,
+			Address:         address,
 			Source:          domain.CustomerSourceWalkIn,
 			CreatedAt:       now,
 		})
@@ -858,27 +902,65 @@ func (s *Service) UpdateCustomer(ctx context.Context, actor auth.Principal, para
 			return err
 		}
 		target := before
+		var fields []apperror.FieldError
 		if params.FullName != nil {
 			if trimmed := strings.TrimSpace(*params.FullName); trimmed != "" {
-				target.FullName = trimmed
+				if validate.ExceedsMaxRunes(trimmed, validate.MaxNameLength) {
+					fields = append(fields, apperror.FieldError{Field: "fullName", Message: fmt.Sprintf("must be at most %d characters", validate.MaxNameLength)})
+				} else {
+					target.FullName = trimmed
+				}
 			}
 		}
 		if params.Phone != nil {
 			if trimmed := strings.TrimSpace(*params.Phone); trimmed != "" {
-				target.Phone = trimmed
+				normPhone, err := validate.NormalizeAndValidatePhone(trimmed)
+				if err != nil {
+					fields = append(fields, apperror.FieldError{Field: "phone", Message: err.Error()})
+				} else {
+					target.Phone = normPhone
+				}
 			}
 		}
 		if params.Email != nil {
-			target.Email = strings.ToLower(strings.TrimSpace(*params.Email))
+			trimmed := strings.ToLower(strings.TrimSpace(*params.Email))
+			if trimmed != "" {
+				normEmail, err := validate.NormalizeAndValidateEmail(trimmed)
+				if err != nil {
+					fields = append(fields, apperror.FieldError{Field: "email", Message: err.Error()})
+				} else {
+					target.Email = normEmail
+				}
+			} else {
+				target.Email = ""
+			}
 		}
 		if params.NationalityCode != nil {
-			target.NationalityCode = strings.ToUpper(strings.TrimSpace(*params.NationalityCode))
+			trimmed := strings.ToUpper(strings.TrimSpace(*params.NationalityCode))
+			if validate.ExceedsMaxRunes(trimmed, validate.MaxNationalityLength) {
+				fields = append(fields, apperror.FieldError{Field: "nationalityCode", Message: fmt.Sprintf("must be at most %d characters", validate.MaxNationalityLength)})
+			} else {
+				target.NationalityCode = trimmed
+			}
 		}
 		if params.GovernmentID != nil {
-			target.GovernmentID = strings.TrimSpace(*params.GovernmentID)
+			trimmed := strings.TrimSpace(*params.GovernmentID)
+			if validate.ExceedsMaxRunes(trimmed, validate.MaxGovernmentIDLength) {
+				fields = append(fields, apperror.FieldError{Field: "governmentId", Message: fmt.Sprintf("must be at most %d characters", validate.MaxGovernmentIDLength)})
+			} else {
+				target.GovernmentID = trimmed
+			}
 		}
 		if params.Address != nil {
-			target.Address = strings.TrimSpace(*params.Address)
+			trimmed := strings.TrimSpace(*params.Address)
+			if validate.ExceedsMaxRunes(trimmed, validate.MaxAddressLength) {
+				fields = append(fields, apperror.FieldError{Field: "address", Message: fmt.Sprintf("must be at most %d characters", validate.MaxAddressLength)})
+			} else {
+				target.Address = trimmed
+			}
+		}
+		if len(fields) > 0 {
+			return apperror.Validation("invalid customer payload", fields...)
 		}
 
 		after, err := s.repo.UpdateCustomerOptimistic(txCtx, target, params.ExpectedVersion, now)
@@ -1014,6 +1096,37 @@ func (s *Service) GetMe(ctx context.Context, actor auth.Principal) (MeProfile, e
 
 // UpdateMe updates the caller's own profile (strictly bound to actor.UserID; login email is immutable).
 func (s *Service) UpdateMe(ctx context.Context, actor auth.Principal, params UpdateMeParams) (MeProfile, error) {
+	var fields []apperror.FieldError
+	if params.DisplayName != nil {
+		trimmed := strings.TrimSpace(*params.DisplayName)
+		if trimmed == "" {
+			fields = append(fields, apperror.FieldError{Field: "displayName", Message: "must not be empty"})
+		} else if validate.ExceedsMaxRunes(trimmed, validate.MaxNameLength) {
+			fields = append(fields, apperror.FieldError{Field: "displayName", Message: fmt.Sprintf("must be at most %d characters", validate.MaxNameLength)})
+		}
+	}
+	var normalizedPhone *string
+	if params.Phone != nil && strings.TrimSpace(*params.Phone) != "" {
+		p, err := validate.NormalizeAndValidatePhone(*params.Phone)
+		if err != nil {
+			fields = append(fields, apperror.FieldError{Field: "phone", Message: err.Error()})
+		} else {
+			normalizedPhone = &p
+		}
+	}
+	if params.NationalityCode != nil && validate.ExceedsMaxRunes(strings.TrimSpace(*params.NationalityCode), validate.MaxNationalityLength) {
+		fields = append(fields, apperror.FieldError{Field: "nationalityCode", Message: fmt.Sprintf("must be at most %d characters", validate.MaxNationalityLength)})
+	}
+	if params.GovernmentID != nil && validate.ExceedsMaxRunes(strings.TrimSpace(*params.GovernmentID), validate.MaxGovernmentIDLength) {
+		fields = append(fields, apperror.FieldError{Field: "governmentId", Message: fmt.Sprintf("must be at most %d characters", validate.MaxGovernmentIDLength)})
+	}
+	if params.Address != nil && validate.ExceedsMaxRunes(strings.TrimSpace(*params.Address), validate.MaxAddressLength) {
+		fields = append(fields, apperror.FieldError{Field: "address", Message: fmt.Sprintf("must be at most %d characters", validate.MaxAddressLength)})
+	}
+	if len(fields) > 0 {
+		return MeProfile{}, apperror.Validation("invalid profile payload", fields...)
+	}
+
 	now := s.clk.Now()
 	err := s.txRunner.WithinTx(ctx, func(txCtx context.Context) error {
 		user, err := s.identity.GetUserByID(txCtx, actor.UserID)
@@ -1023,14 +1136,7 @@ func (s *Service) UpdateMe(ctx context.Context, actor auth.Principal, params Upd
 
 		newDisplayName := user.DisplayName
 		if params.DisplayName != nil {
-			trimmed := strings.TrimSpace(*params.DisplayName)
-			if trimmed == "" {
-				return apperror.Validation("displayName must not be empty", apperror.FieldError{
-					Field:   "displayName",
-					Message: "must not be empty",
-				})
-			}
-			newDisplayName = trimmed
+			newDisplayName = strings.TrimSpace(*params.DisplayName)
 			if _, err := s.identity.UpdateDisplayName(txCtx, user.ID, newDisplayName); err != nil {
 				return err
 			}
@@ -1041,8 +1147,8 @@ func (s *Service) UpdateMe(ctx context.Context, actor auth.Principal, params Upd
 			if err != nil {
 				uid := user.ID
 				phone := "N/A"
-				if params.Phone != nil && strings.TrimSpace(*params.Phone) != "" {
-					phone = strings.TrimSpace(*params.Phone)
+				if normalizedPhone != nil {
+					phone = *normalizedPhone
 				}
 				_, createErr := s.repo.CreateCustomer(txCtx, domain.Customer{
 					ID:              s.ids.NewUUID(),
@@ -1064,8 +1170,8 @@ func (s *Service) UpdateMe(ctx context.Context, actor auth.Principal, params Upd
 				return err
 			}
 			locked.FullName = newDisplayName
-			if params.Phone != nil && strings.TrimSpace(*params.Phone) != "" {
-				locked.Phone = strings.TrimSpace(*params.Phone)
+			if normalizedPhone != nil {
+				locked.Phone = *normalizedPhone
 			}
 			if params.NationalityCode != nil {
 				locked.NationalityCode = strings.ToUpper(strings.TrimSpace(*params.NationalityCode))

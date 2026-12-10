@@ -157,6 +157,8 @@ type PaymentIntent struct {
 	Currency         string              `json:"currency"`
 	BankReference    string              `json:"bankReference,omitempty"`
 	ReceivingAccount string              `json:"receivingAccount,omitempty"`
+	BankCode         string              `json:"bankCode,omitempty"`
+	AccountName      string              `json:"accountName,omitempty"`
 	Status                 PaymentIntentStatus `json:"status"`
 	PromotionApplicationID *uuid.UUID          `json:"promotionApplicationId,omitempty"`
 	FailureCode            string              `json:"failureCode,omitempty"`
