@@ -66,7 +66,9 @@ type updateRoomRequest struct {
 }
 
 type archiveRoomRequest struct {
-	Version *int `json:"version,omitempty"`
+	Version *int   `json:"version,omitempty"`
+	Force   bool   `json:"force,omitempty"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 func (h *Handler) handleSearchPublicCatalog(c *gin.Context) {
@@ -407,6 +409,25 @@ func (h *Handler) handleUpdateRoom(c *gin.Context) {
 	platformhttp.WriteJSON(c, http.StatusOK, gin.H{"data": updated})
 }
 
+func (h *Handler) handleGetRoomArchiveImpact(c *gin.Context) {
+	actor, ok := auth.PrincipalFromContext(c.Request.Context())
+	if !ok {
+		platformhttp.WriteError(c, apperror.Unauthenticated("authentication required"))
+		return
+	}
+	id, err := parseUUIDParam(c, "id")
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	impact, err := h.svc.GetRoomArchiveImpact(c.Request.Context(), actor, id)
+	if err != nil {
+		platformhttp.WriteError(c, err)
+		return
+	}
+	platformhttp.WriteJSON(c, http.StatusOK, gin.H{"data": impact})
+}
+
 func (h *Handler) handleArchiveRoom(c *gin.Context) {
 	actor, ok := auth.PrincipalFromContext(c.Request.Context())
 	if !ok {
@@ -419,7 +440,11 @@ func (h *Handler) handleArchiveRoom(c *gin.Context) {
 		return
 	}
 
-	var bodyVer *int
+	var (
+		bodyVer *int
+		force   bool
+		reason  string
+	)
 	if c.Request.Body != nil && c.Request.ContentLength != 0 {
 		raw, err := io.ReadAll(c.Request.Body)
 		if err != nil {
@@ -434,6 +459,8 @@ func (h *Handler) handleArchiveRoom(c *gin.Context) {
 				return
 			}
 			bodyVer = req.Version
+			force = req.Force
+			reason = req.Reason
 		}
 	}
 
@@ -443,13 +470,24 @@ func (h *Handler) handleArchiveRoom(c *gin.Context) {
 		return
 	}
 
-	archived, err := h.svc.ArchiveRoom(c.Request.Context(), actor, id, expectedVer)
+	result, err := h.svc.ArchiveRoomWithOptions(c.Request.Context(), actor, propertyapp.ArchiveRoomParams{
+		RoomID:          id,
+		ExpectedVersion: expectedVer,
+		Force:           force,
+		Reason:          reason,
+	})
 	if err != nil {
 		platformhttp.WriteError(c, err)
 		return
 	}
-	c.Header("ETag", fmt.Sprintf(`"%d"`, archived.Version))
-	platformhttp.WriteJSON(c, http.StatusOK, gin.H{"data": archived})
+	c.Header("ETag", fmt.Sprintf(`"%d"`, result.Room.Version))
+	platformhttp.WriteJSON(c, http.StatusOK, gin.H{
+		"data": result.Room,
+		"meta": gin.H{
+			"cancelledBookingsCount": result.CancelledBookingsCount,
+			"releasedHoldsCount":     result.ReleasedHoldsCount,
+		},
+	})
 }
 
 func parseUUIDParam(c *gin.Context, name string) (uuid.UUID, error) {

@@ -104,6 +104,7 @@ func TestFullLifecycle_E2E(t *testing.T) {
 	bookingSvc := bookingapp.NewService(txRunner, bookingpg.NewRepository(pool), propertySvc, propertySvc, pricingSvc, peopleSvc, rbacSvc, auditSvc, auditSvc, clk, ids).
 		WithHoldStore(bookingredis.NewHoldStore(redisClient))
 	propertySvc.SetAvailabilityReader(bookingSvc)
+	propertySvc.SetRoomArchiveChecker(bookingSvc)
 	peopleSvc.SetCustomerArchiveChecker(bookingSvc)
 	walletSvc := walletapp.NewService(txRunner, walletpg.NewRepository(pool), peopleSvc, bookingSvc, rbacSvc, auditSvc, auditSvc, clk, ids).
 		WithSePayConfig(walletapp.SePayConfig{

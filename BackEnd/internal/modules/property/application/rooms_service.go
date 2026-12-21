@@ -694,41 +694,158 @@ func (s *Service) UpdateRoom(ctx context.Context, actor auth.Principal, params U
 	return slice[0], nil
 }
 
-// ArchiveRoom soft-archives a physical room (`room.archive`), refusing if the room is currently `occupied`.
-func (s *Service) ArchiveRoom(ctx context.Context, actor auth.Principal, roomID uuid.UUID, expectedVersion *int) (domain.Room, error) {
+// ArchiveRoomParams configures POST /api/v1/rooms/{id}/archive.
+type ArchiveRoomParams struct {
+	RoomID          uuid.UUID
+	ExpectedVersion *int
+	Force           bool
+	Reason          string
+}
+
+// ArchiveRoomResult contains the archived room and force-cancellation summary (when Force=true).
+type ArchiveRoomResult struct {
+	Room                   domain.Room `json:"room"`
+	CancelledBookingsCount int         `json:"cancelledBookingsCount"`
+	ReleasedHoldsCount     int         `json:"releasedHoldsCount"`
+}
+
+// GetRoomArchiveImpact inspects whether a physical room can be archived immediately, is blocked (occupied/checked-in),
+// or requires explicit confirmation to cancel upcoming bookings, refund customers, and send apology emails.
+func (s *Service) GetRoomArchiveImpact(ctx context.Context, actor auth.Principal, roomID uuid.UUID) (RoomArchiveImpact, error) {
 	if s.authz != nil {
 		if err := s.authz.Authorize(ctx, actor, "room.archive"); err != nil {
-			return domain.Room{}, err
+			return RoomArchiveImpact{}, err
 		}
 	}
 
+	room, err := s.repo.GetRoomByID(ctx, roomID)
+	if err != nil {
+		return RoomArchiveImpact{}, err
+	}
+
+	impact := RoomArchiveImpact{
+		RoomID:            room.ID,
+		RoomCode:          room.Code,
+		RoomName:          room.Name,
+		OperationalStatus: room.OperationalStatus,
+		CanArchive:        true,
+		UpcomingBookings:  []RoomArchiveBookingImpact{},
+	}
+
+	if room.ArchivedAt != nil {
+		impact.CanArchive = false
+		impact.BlockedReason = "Phòng này đã được lưu trữ trước đó."
+		return impact, nil
+	}
+
+	if s.roomArchiveChecker != nil {
+		checkedInCount, upcoming, activeHolds, err := s.roomArchiveChecker.InspectRoomArchiveImpact(ctx, room.ID)
+		if err != nil {
+			return RoomArchiveImpact{}, err
+		}
+		impact.ActiveCheckedInCount = checkedInCount
+		if upcoming != nil {
+			impact.UpcomingBookings = upcoming
+		}
+		impact.ActiveHoldsCount = activeHolds
+	}
+
+	if room.OperationalStatus == domain.RoomStatusOccupied || impact.ActiveCheckedInCount > 0 {
+		impact.CanArchive = false
+		impact.BlockedReason = "Phòng đang có khách lưu trú, không thể lưu trữ."
+		return impact, nil
+	}
+
+	if len(impact.UpcomingBookings) > 0 || impact.ActiveHoldsCount > 0 {
+		impact.RequiresForce = true
+	}
+	return impact, nil
+}
+
+// ArchiveRoom soft-archives a physical room (`room.archive`), refusing if the room is currently `occupied`
+// or still has active/upcoming bookings or active reservation holds.
+func (s *Service) ArchiveRoom(ctx context.Context, actor auth.Principal, roomID uuid.UUID, expectedVersion *int) (domain.Room, error) {
+	res, err := s.ArchiveRoomWithOptions(ctx, actor, ArchiveRoomParams{
+		RoomID:          roomID,
+		ExpectedVersion: expectedVersion,
+		Force:           false,
+	})
+	if err != nil {
+		return domain.Room{}, err
+	}
+	return res.Room, nil
+}
+
+// ArchiveRoomWithOptions soft-archives a physical room (`room.archive`).
+// Occupied rooms (or rooms with a checked-in stay) are always rejected.
+// When Force=false, upcoming bookings or active holds return 409 (room_has_upcoming_bookings).
+// When Force=true, upcoming bookings are atomically cancelled, refunded 100%, apology emails are enqueued,
+// active holds are released, and the room is archived in the same transaction.
+func (s *Service) ArchiveRoomWithOptions(ctx context.Context, actor auth.Principal, params ArchiveRoomParams) (ArchiveRoomResult, error) {
+	if s.authz != nil {
+		if err := s.authz.Authorize(ctx, actor, "room.archive"); err != nil {
+			return ArchiveRoomResult{}, err
+		}
+	}
+
+	var actorID *uuid.UUID
+	if actor.UserID != uuid.Nil {
+		uid := actor.UserID
+		actorID = &uid
+	}
+
 	now := s.clk.Now()
-	var archived domain.Room
+	var (
+		archived   domain.Room
+		forceRes   RoomArchiveForceResult
+		normReason = strings.TrimSpace(params.Reason)
+	)
 
 	err := s.txRunner.WithinTx(ctx, func(txCtx context.Context) error {
-		before, err := s.repo.GetRoomByIDForUpdate(txCtx, roomID)
+		before, err := s.repo.GetRoomByIDForUpdate(txCtx, params.RoomID)
 		if err != nil {
 			return err
 		}
 		if before.ArchivedAt != nil {
 			return apperror.Conflict("room is already archived")
 		}
-		if expectedVersion != nil && before.Version != *expectedVersion {
+		if params.ExpectedVersion != nil && before.Version != *params.ExpectedVersion {
 			return apperror.VersionConflict("room version conflict")
 		}
 		if before.OperationalStatus == domain.RoomStatusOccupied {
 			return apperror.Conflict("cannot archive a room while it is occupied")
 		}
+		if s.roomArchiveChecker != nil {
+			if params.Force {
+				forceRes, err = s.roomArchiveChecker.ForceCancelForRoomArchive(txCtx, actorID, before.ID, before.Code, before.Name, normReason)
+				if err != nil {
+					return err
+				}
+			} else {
+				if err := s.roomArchiveChecker.EnsureRoomCanBeArchived(txCtx, before.ID); err != nil {
+					return err
+				}
+			}
+		}
 
-		after, err := s.repo.ArchiveRoom(txCtx, roomID, now)
+		after, err := s.repo.ArchiveRoom(txCtx, params.RoomID, now)
 		if err != nil {
 			return err
 		}
 
 		if s.audit != nil {
-			var actorID *uuid.UUID
-			if actor.UserID != uuid.Nil {
-				actorID = &actor.UserID
+			afterAudit := roomAuditMap(after)
+			if params.Force {
+				afterAudit["force"] = true
+				afterAudit["cancelled_bookings_count"] = forceRes.CancelledBookingsCount
+				afterAudit["released_holds_count"] = forceRes.ReleasedHoldsCount
+				if len(forceRes.CancelledBookingIDs) > 0 {
+					ids := make([]string, 0, len(forceRes.CancelledBookingIDs))
+					for _, id := range forceRes.CancelledBookingIDs {
+						ids = append(ids, id.String())
+					}
+					afterAudit["cancelled_booking_ids"] = ids
+				}
 			}
 			if err := s.audit.Record(txCtx, auditapp.AuditEntry{
 				ActorUserID:   actorID,
@@ -737,8 +854,9 @@ func (s *Service) ArchiveRoom(ctx context.Context, actor auth.Principal, roomID 
 				ResourceID:    &after.ID,
 				RequestID:     platformhttp.RequestIDUUIDFromContext(txCtx),
 				CorrelationID: platformhttp.CorrelationIDUUIDFromContext(txCtx),
+				Reason:        normReason,
 				BeforeData:    roomAuditMap(before),
-				AfterData:     roomAuditMap(after),
+				AfterData:     afterAudit,
 			}); err != nil {
 				return err
 			}
@@ -747,7 +865,19 @@ func (s *Service) ArchiveRoom(ctx context.Context, actor auth.Principal, roomID 
 		archived = after
 		return nil
 	})
-	return archived, err
+	if err != nil {
+		return ArchiveRoomResult{}, err
+	}
+
+	if forceRes.PostCommitCleanup != nil {
+		forceRes.PostCommitCleanup(ctx)
+	}
+
+	return ArchiveRoomResult{
+		Room:                   archived,
+		CancelledBookingsCount: forceRes.CancelledBookingsCount,
+		ReleasedHoldsCount:     forceRes.ReleasedHoldsCount,
+	}, nil
 }
 
 func (s *Service) enrichRoomTypesMedia(ctx context.Context, items []domain.RoomType) {

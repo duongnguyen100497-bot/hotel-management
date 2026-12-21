@@ -23,6 +23,70 @@ SELECT EXISTS (
       AND status IN ('pending', 'confirmed', 'checked_in')
 ) AS has_active;
 
+-- name: HasActiveBookingForRoom :one
+SELECT EXISTS (
+    SELECT 1
+    FROM bookings
+    WHERE room_id = $1
+      AND status IN ('pending', 'confirmed', 'checked_in')
+) AS has_active;
+
+-- name: HasCheckedInBookingForRoom :one
+SELECT EXISTS (
+    SELECT 1
+    FROM bookings
+    WHERE room_id = $1
+      AND status = 'checked_in'
+) AS has_checked_in;
+
+-- name: HasActiveHoldForRoom :one
+SELECT EXISTS (
+    SELECT 1
+    FROM reservation_holds
+    WHERE room_id = $1
+      AND status = 'active'
+      AND expires_at > $2
+) AS has_active;
+
+-- name: CountActiveNonExpiredHoldsByRoom :one
+SELECT count(*)::int AS active_count
+FROM reservation_holds
+WHERE room_id = $1
+  AND status = 'active'
+  AND expires_at > $2;
+
+-- name: ListActiveNonExpiredHoldsByRoomForUpdate :many
+SELECT
+    id, customer_id, booking_group_id, room_id, room_type_id,
+    lower(stay)::date AS check_in, upper(stay)::date AS check_out,
+    hold_mode, hold_token, redis_key, ttl_seconds,
+    status, expires_at, released_reason, created_at, updated_at
+FROM reservation_holds
+WHERE room_id = $1
+  AND status = 'active'
+  AND expires_at > $2
+ORDER BY id ASC
+FOR UPDATE;
+
+-- name: ListActiveBookingsForRoom :many
+SELECT
+    b.id, b.reference_code, b.booking_group_id, b.customer_id, b.room_id, b.room_type_id,
+    lower(b.stay)::date AS check_in, upper(b.stay)::date AS check_out,
+    b.adults, b.children, b.status,
+    b.nightly_rate_snapshot, b.vat_rate_id, b.vat_rate_snapshot,
+    b.original_subtotal_amount, b.discount_amount,
+    b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
+    b.special_request, b.expires_at, b.cancelled_at, b.cancel_reason,
+    b.idempotency_key, b.created_at, b.updated_at, b.version,
+    g.full_name AS guest_full_name, g.phone AS guest_phone, g.email AS guest_email,
+    g.nationality_code AS guest_nationality_code, g.special_request AS guest_special_request,
+    g.created_at AS guest_created_at
+FROM bookings b
+LEFT JOIN booking_guest_snapshots g ON g.booking_id = b.id
+WHERE b.room_id = $1
+  AND b.status IN ('pending', 'confirmed', 'checked_in')
+ORDER BY lower(b.stay) ASC, b.id ASC;
+
 -- name: TryAdvisoryXactLockRoom :one
 SELECT pg_try_advisory_xact_lock(hashtextextended($1::text, 0)) AS locked;
 

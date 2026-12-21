@@ -60,6 +60,7 @@ func statusFromCode(code string) int {
 		return http.StatusMethodNotAllowed
 	case apperror.CodeConflict,
 		apperror.CodeVersionConflict,
+		apperror.CodeRoomHasUpcomingBookings,
 		apperror.CodeInsufficientWalletBalance,
 		apperror.CodeRefundExceedsSettled,
 		apperror.CodePromotionExpired,

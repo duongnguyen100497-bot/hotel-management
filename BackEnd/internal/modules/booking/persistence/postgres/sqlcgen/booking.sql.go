@@ -188,6 +188,26 @@ func (q *Queries) ClaimExpiredReservationHolds(ctx context.Context, arg ClaimExp
 	return items, nil
 }
 
+const countActiveNonExpiredHoldsByRoom = `-- name: CountActiveNonExpiredHoldsByRoom :one
+SELECT count(*)::int AS active_count
+FROM reservation_holds
+WHERE room_id = $1
+  AND status = 'active'
+  AND expires_at > $2
+`
+
+type CountActiveNonExpiredHoldsByRoomParams struct {
+	RoomID    uuid.UUID `json:"room_id"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func (q *Queries) CountActiveNonExpiredHoldsByRoom(ctx context.Context, arg CountActiveNonExpiredHoldsByRoomParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countActiveNonExpiredHoldsByRoom, arg.RoomID, arg.ExpiresAt)
+	var active_count int32
+	err := row.Scan(&active_count)
+	return active_count, err
+}
+
 const findConvertedHoldForRoomStay = `-- name: FindConvertedHoldForRoomStay :many
 SELECT
     id, customer_id, booking_group_id, room_id, room_type_id,
@@ -665,6 +685,60 @@ func (q *Queries) HasActiveBookingForCustomer(ctx context.Context, customerID uu
 	return has_active, err
 }
 
+const hasActiveBookingForRoom = `-- name: HasActiveBookingForRoom :one
+SELECT EXISTS (
+    SELECT 1
+    FROM bookings
+    WHERE room_id = $1
+      AND status IN ('pending', 'confirmed', 'checked_in')
+) AS has_active
+`
+
+func (q *Queries) HasActiveBookingForRoom(ctx context.Context, roomID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasActiveBookingForRoom, roomID)
+	var has_active bool
+	err := row.Scan(&has_active)
+	return has_active, err
+}
+
+const hasActiveHoldForRoom = `-- name: HasActiveHoldForRoom :one
+SELECT EXISTS (
+    SELECT 1
+    FROM reservation_holds
+    WHERE room_id = $1
+      AND status = 'active'
+      AND expires_at > $2
+) AS has_active
+`
+
+type HasActiveHoldForRoomParams struct {
+	RoomID    uuid.UUID `json:"room_id"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func (q *Queries) HasActiveHoldForRoom(ctx context.Context, arg HasActiveHoldForRoomParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasActiveHoldForRoom, arg.RoomID, arg.ExpiresAt)
+	var has_active bool
+	err := row.Scan(&has_active)
+	return has_active, err
+}
+
+const hasCheckedInBookingForRoom = `-- name: HasCheckedInBookingForRoom :one
+SELECT EXISTS (
+    SELECT 1
+    FROM bookings
+    WHERE room_id = $1
+      AND status = 'checked_in'
+) AS has_checked_in
+`
+
+func (q *Queries) HasCheckedInBookingForRoom(ctx context.Context, roomID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasCheckedInBookingForRoom, roomID)
+	var has_checked_in bool
+	err := row.Scan(&has_checked_in)
+	return has_checked_in, err
+}
+
 const insertBooking = `-- name: InsertBooking :one
 INSERT INTO bookings (
     id, reference_code, booking_group_id, customer_id, room_id, room_type_id,
@@ -1015,6 +1089,118 @@ func (q *Queries) InsertReservationHold(ctx context.Context, arg InsertReservati
 	return i, err
 }
 
+const listActiveBookingsForRoom = `-- name: ListActiveBookingsForRoom :many
+SELECT
+    b.id, b.reference_code, b.booking_group_id, b.customer_id, b.room_id, b.room_type_id,
+    lower(b.stay)::date AS check_in, upper(b.stay)::date AS check_out,
+    b.adults, b.children, b.status,
+    b.nightly_rate_snapshot, b.vat_rate_id, b.vat_rate_snapshot,
+    b.original_subtotal_amount, b.discount_amount,
+    b.subtotal_amount, b.vat_amount, b.total_amount, b.currency,
+    b.special_request, b.expires_at, b.cancelled_at, b.cancel_reason,
+    b.idempotency_key, b.created_at, b.updated_at, b.version,
+    g.full_name AS guest_full_name, g.phone AS guest_phone, g.email AS guest_email,
+    g.nationality_code AS guest_nationality_code, g.special_request AS guest_special_request,
+    g.created_at AS guest_created_at
+FROM bookings b
+LEFT JOIN booking_guest_snapshots g ON g.booking_id = b.id
+WHERE b.room_id = $1
+  AND b.status IN ('pending', 'confirmed', 'checked_in')
+ORDER BY lower(b.stay) ASC, b.id ASC
+`
+
+type ListActiveBookingsForRoomRow struct {
+	ID                     uuid.UUID           `json:"id"`
+	ReferenceCode          string              `json:"reference_code"`
+	BookingGroupID         *uuid.UUID          `json:"booking_group_id"`
+	CustomerID             uuid.UUID           `json:"customer_id"`
+	RoomID                 uuid.UUID           `json:"room_id"`
+	RoomTypeID             uuid.UUID           `json:"room_type_id"`
+	CheckIn                pgtype.Date         `json:"check_in"`
+	CheckOut               pgtype.Date         `json:"check_out"`
+	Adults                 int16               `json:"adults"`
+	Children               int16               `json:"children"`
+	Status                 string              `json:"status"`
+	NightlyRateSnapshot    decimal.Decimal     `json:"nightly_rate_snapshot"`
+	VatRateID              uuid.UUID           `json:"vat_rate_id"`
+	VatRateSnapshot        decimal.Decimal     `json:"vat_rate_snapshot"`
+	OriginalSubtotalAmount decimal.NullDecimal `json:"original_subtotal_amount"`
+	DiscountAmount         decimal.Decimal     `json:"discount_amount"`
+	SubtotalAmount         decimal.Decimal     `json:"subtotal_amount"`
+	VatAmount              decimal.Decimal     `json:"vat_amount"`
+	TotalAmount            decimal.Decimal     `json:"total_amount"`
+	Currency               string              `json:"currency"`
+	SpecialRequest         pgtype.Text         `json:"special_request"`
+	ExpiresAt              *time.Time          `json:"expires_at"`
+	CancelledAt            *time.Time          `json:"cancelled_at"`
+	CancelReason           pgtype.Text         `json:"cancel_reason"`
+	IdempotencyKey         pgtype.Text         `json:"idempotency_key"`
+	CreatedAt              time.Time           `json:"created_at"`
+	UpdatedAt              time.Time           `json:"updated_at"`
+	Version                int32               `json:"version"`
+	GuestFullName          pgtype.Text         `json:"guest_full_name"`
+	GuestPhone             pgtype.Text         `json:"guest_phone"`
+	GuestEmail             pgtype.Text         `json:"guest_email"`
+	GuestNationalityCode   pgtype.Text         `json:"guest_nationality_code"`
+	GuestSpecialRequest    pgtype.Text         `json:"guest_special_request"`
+	GuestCreatedAt         *time.Time          `json:"guest_created_at"`
+}
+
+func (q *Queries) ListActiveBookingsForRoom(ctx context.Context, roomID uuid.UUID) ([]ListActiveBookingsForRoomRow, error) {
+	rows, err := q.db.Query(ctx, listActiveBookingsForRoom, roomID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListActiveBookingsForRoomRow{}
+	for rows.Next() {
+		var i ListActiveBookingsForRoomRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReferenceCode,
+			&i.BookingGroupID,
+			&i.CustomerID,
+			&i.RoomID,
+			&i.RoomTypeID,
+			&i.CheckIn,
+			&i.CheckOut,
+			&i.Adults,
+			&i.Children,
+			&i.Status,
+			&i.NightlyRateSnapshot,
+			&i.VatRateID,
+			&i.VatRateSnapshot,
+			&i.OriginalSubtotalAmount,
+			&i.DiscountAmount,
+			&i.SubtotalAmount,
+			&i.VatAmount,
+			&i.TotalAmount,
+			&i.Currency,
+			&i.SpecialRequest,
+			&i.ExpiresAt,
+			&i.CancelledAt,
+			&i.CancelReason,
+			&i.IdempotencyKey,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Version,
+			&i.GuestFullName,
+			&i.GuestPhone,
+			&i.GuestEmail,
+			&i.GuestNationalityCode,
+			&i.GuestSpecialRequest,
+			&i.GuestCreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveNonExpiredHolds = `-- name: ListActiveNonExpiredHolds :many
 SELECT
     id, customer_id, booking_group_id, room_id, room_type_id,
@@ -1055,6 +1241,81 @@ func (q *Queries) ListActiveNonExpiredHolds(ctx context.Context, expiresAt time.
 	items := []ListActiveNonExpiredHoldsRow{}
 	for rows.Next() {
 		var i ListActiveNonExpiredHoldsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CustomerID,
+			&i.BookingGroupID,
+			&i.RoomID,
+			&i.RoomTypeID,
+			&i.CheckIn,
+			&i.CheckOut,
+			&i.HoldMode,
+			&i.HoldToken,
+			&i.RedisKey,
+			&i.TtlSeconds,
+			&i.Status,
+			&i.ExpiresAt,
+			&i.ReleasedReason,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listActiveNonExpiredHoldsByRoomForUpdate = `-- name: ListActiveNonExpiredHoldsByRoomForUpdate :many
+SELECT
+    id, customer_id, booking_group_id, room_id, room_type_id,
+    lower(stay)::date AS check_in, upper(stay)::date AS check_out,
+    hold_mode, hold_token, redis_key, ttl_seconds,
+    status, expires_at, released_reason, created_at, updated_at
+FROM reservation_holds
+WHERE room_id = $1
+  AND status = 'active'
+  AND expires_at > $2
+ORDER BY id ASC
+FOR UPDATE
+`
+
+type ListActiveNonExpiredHoldsByRoomForUpdateParams struct {
+	RoomID    uuid.UUID `json:"room_id"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type ListActiveNonExpiredHoldsByRoomForUpdateRow struct {
+	ID             uuid.UUID   `json:"id"`
+	CustomerID     uuid.UUID   `json:"customer_id"`
+	BookingGroupID *uuid.UUID  `json:"booking_group_id"`
+	RoomID         uuid.UUID   `json:"room_id"`
+	RoomTypeID     uuid.UUID   `json:"room_type_id"`
+	CheckIn        pgtype.Date `json:"check_in"`
+	CheckOut       pgtype.Date `json:"check_out"`
+	HoldMode       string      `json:"hold_mode"`
+	HoldToken      string      `json:"hold_token"`
+	RedisKey       string      `json:"redis_key"`
+	TtlSeconds     int32       `json:"ttl_seconds"`
+	Status         string      `json:"status"`
+	ExpiresAt      time.Time   `json:"expires_at"`
+	ReleasedReason pgtype.Text `json:"released_reason"`
+	CreatedAt      time.Time   `json:"created_at"`
+	UpdatedAt      time.Time   `json:"updated_at"`
+}
+
+func (q *Queries) ListActiveNonExpiredHoldsByRoomForUpdate(ctx context.Context, arg ListActiveNonExpiredHoldsByRoomForUpdateParams) ([]ListActiveNonExpiredHoldsByRoomForUpdateRow, error) {
+	rows, err := q.db.Query(ctx, listActiveNonExpiredHoldsByRoomForUpdate, arg.RoomID, arg.ExpiresAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListActiveNonExpiredHoldsByRoomForUpdateRow{}
+	for rows.Next() {
+		var i ListActiveNonExpiredHoldsByRoomForUpdateRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.CustomerID,
