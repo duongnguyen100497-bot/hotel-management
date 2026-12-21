@@ -3,7 +3,7 @@ import { Loader2 } from 'lucide-react';
 import Modal from '../../components/common/Modal.jsx';
 import { Input, Select, Textarea } from '../../components/common/FormField.jsx';
 import useForm from '../../hooks/useForm.js';
-import { addDays, diffDays, todayStr } from '../../../shared/utils/dateUtils.js';
+import { addDays, diffDays, isValidDate, todayStr } from '../../../shared/utils/dateUtils.js';
 import { formatCurrency, parseMoney } from '../../../shared/utils/formatters.js';
 import { firstError, positiveNumber, required } from '../../../shared/utils/validators.js';
 
@@ -30,10 +30,12 @@ export default function BookingForm({ open, customers, roomTypes, rooms, onClose
       roomTypeId: required(v.roomTypeId, 'Hạng phòng'),
       checkIn: firstError(
         required(v.checkIn, 'Ngày nhận phòng'),
+        v.checkIn && !isValidDate(v.checkIn) ? 'Ngày nhận phòng không hợp lệ' : '',
         v.checkIn && v.checkIn < todayStr() ? 'Ngày nhận phòng không được ở quá khứ' : '',
       ),
       checkOut: firstError(
         required(v.checkOut, 'Ngày trả phòng'),
+        v.checkOut && !isValidDate(v.checkOut) ? 'Ngày trả phòng không hợp lệ' : '',
         v.checkIn && v.checkOut && v.checkOut <= v.checkIn ? 'Ngày trả phòng phải sau ngày nhận phòng' : '',
       ),
       adults: firstError(

@@ -1,10 +1,9 @@
-import { addDays, diffDays, todayStr } from '../../shared/utils/dateUtils.js';
+import { addDays, diffDays, isValidDate, todayStr } from '../../shared/utils/dateUtils.js';
+
+export { isValidDate };
 
 // Quy tắc và tiện ích cho form tìm phòng (dùng ở trang chủ, danh sách phòng, đặt phòng).
 export const SEARCH_LIMITS = { maxAdults: 10, maxChildren: 6, maxRooms: 5, maxNights: 30 };
-
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const isValidDate = (value) => DATE_RE.test(value || '') && !Number.isNaN(new Date(`${value}T00:00:00`).getTime());
 
 export const countNights = (checkIn, checkOut) =>
   isValidDate(checkIn) && isValidDate(checkOut) ? Math.max(0, diffDays(checkIn, checkOut)) : 0;
