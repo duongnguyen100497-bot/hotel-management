@@ -321,6 +321,10 @@ export default function Booking() {
       customerBookingService.releaseHold(hold.holdId, hold.holdToken).catch(() => {});
       setHold(null);
     }
+    setCreatedTarget(null);
+    setAppliedPromo(null);
+    setPromoError('');
+    setPromoViolations([]);
     setParams((prev) => {
       const next = new URLSearchParams(prev);
       new URLSearchParams(searchToQuery(values)).forEach((v, k) => next.set(k, v));
@@ -514,6 +518,9 @@ export default function Booking() {
       });
       setHold(res);
       setCreatedTarget(null);
+      setAppliedPromo(null);
+      setPromoError('');
+      setPromoViolations([]);
       bookingIdempRef.current = createIdempotencyKey();
       intentIdempRef.current = createIdempotencyKey();
 
@@ -1307,7 +1314,7 @@ export default function Booking() {
         </div>
 
         <div className="lg:sticky lg:top-24 lg:self-start">
-          <PriceSummary room={room} search={effectiveSearch} quote={activeQuote} />
+          <PriceSummary room={room} search={effectiveSearch} quote={activeQuote} promotion={appliedPromo} />
         </div>
       </div>
     </div>

@@ -84,6 +84,12 @@ type Repository interface {
 	ListUnavailableRoomIDs(ctx context.Context, roomIDs []uuid.UUID, checkIn, checkOut time.Time, now time.Time) (map[uuid.UUID]struct{}, error)
 	ListRoomAvailabilityByType(ctx context.Context, roomTypeID uuid.UUID, checkIn, checkOut time.Time, now time.Time) ([]domain.RoomAvailabilityItem, error)
 	HasActiveBookingForCustomer(ctx context.Context, customerID uuid.UUID) (bool, error)
+	HasActiveBookingForRoom(ctx context.Context, roomID uuid.UUID) (bool, error)
+	HasCheckedInBookingForRoom(ctx context.Context, roomID uuid.UUID) (bool, error)
+	HasActiveHoldForRoom(ctx context.Context, roomID uuid.UUID, now time.Time) (bool, error)
+	CountActiveNonExpiredHoldsByRoom(ctx context.Context, roomID uuid.UUID, now time.Time) (int, error)
+	ListActiveNonExpiredHoldsByRoomForUpdate(ctx context.Context, roomID uuid.UUID, now time.Time) ([]domain.ReservationHold, error)
+	ListActiveBookingsForRoom(ctx context.Context, roomID uuid.UUID) ([]domain.Booking, error)
 	TryAdvisoryXactLockRoom(ctx context.Context, roomID uuid.UUID) (bool, error)
 	InsertReservationHold(ctx context.Context, h domain.ReservationHold) (domain.ReservationHold, error)
 	GetReservationHoldByIDForUpdate(ctx context.Context, id uuid.UUID) (domain.ReservationHold, error)
@@ -145,6 +151,7 @@ type Service struct {
 // Compile-time interface assertions.
 var (
 	_ propertyapp.AvailabilityReader   = (*Service)(nil)
+	_ propertyapp.RoomArchiveChecker   = (*Service)(nil)
 	_ peopleapp.CustomerArchiveChecker = (*Service)(nil)
 )
 
@@ -211,6 +218,85 @@ func (s *Service) EnsureCustomerCanBeArchived(ctx context.Context, customerID uu
 	}
 	if hasActive {
 		return apperror.Conflict("cannot archive customer with active bookings")
+	}
+	return nil
+}
+
+// InspectRoomArchiveImpact returns checked-in count, upcoming pending/confirmed bookings,
+// and active non-expired holds for a room so staff can review impact before force-archiving.
+func (s *Service) InspectRoomArchiveImpact(ctx context.Context, roomID uuid.UUID) (int, []propertyapp.RoomArchiveBookingImpact, int, error) {
+	bookings, err := s.repo.ListActiveBookingsForRoom(ctx, roomID)
+	if err != nil {
+		return 0, nil, 0, err
+	}
+	holdsCount, err := s.repo.CountActiveNonExpiredHoldsByRoom(ctx, roomID, s.clk.Now())
+	if err != nil {
+		return 0, nil, 0, err
+	}
+
+	checkedInCount := 0
+	upcoming := make([]propertyapp.RoomArchiveBookingImpact, 0, len(bookings))
+	for _, b := range bookings {
+		if b.Status == domain.BookingStatusCheckedIn {
+			checkedInCount++
+			continue
+		}
+		if b.Status != domain.BookingStatusPending && b.Status != domain.BookingStatusConfirmed {
+			continue
+		}
+		customerName := ""
+		customerEmail := ""
+		if b.RepresentativeGuest != nil {
+			customerName = b.RepresentativeGuest.FullName
+			customerEmail = b.RepresentativeGuest.Email
+		}
+		if (customerName == "" || customerEmail == "") && s.customers != nil {
+			if cust, err := s.customers.GetCustomerByID(ctx, b.CustomerID); err == nil {
+				if customerName == "" {
+					customerName = cust.FullName
+				}
+				if customerEmail == "" {
+					customerEmail = cust.Email
+				}
+			}
+		}
+		upcoming = append(upcoming, propertyapp.RoomArchiveBookingImpact{
+			BookingID:     b.ID,
+			ReferenceCode: b.ReferenceCode,
+			CustomerName:  customerName,
+			CustomerEmail: customerEmail,
+			CheckIn:       b.CheckIn,
+			CheckOut:      b.CheckOut,
+			Status:        string(b.Status),
+			TotalAmount:   b.TotalAmount.StringFixed(2),
+		})
+	}
+	return checkedInCount, upcoming, holdsCount, nil
+}
+
+// EnsureRoomCanBeArchived blocks archiving a physical room that has an active checked-in stay
+// (409 conflict) or upcoming/pending bookings / active reservation holds (409 room_has_upcoming_bookings).
+func (s *Service) EnsureRoomCanBeArchived(ctx context.Context, roomID uuid.UUID) error {
+	hasCheckedIn, err := s.repo.HasCheckedInBookingForRoom(ctx, roomID)
+	if err != nil {
+		return err
+	}
+	if hasCheckedIn {
+		return apperror.Conflict("cannot archive room with an active checked-in stay")
+	}
+	hasActiveBooking, err := s.repo.HasActiveBookingForRoom(ctx, roomID)
+	if err != nil {
+		return err
+	}
+	if hasActiveBooking {
+		return apperror.RoomHasUpcomingBookings("room has active or upcoming bookings; confirm with force=true to cancel, refund, and notify affected guests")
+	}
+	hasActiveHold, err := s.repo.HasActiveHoldForRoom(ctx, roomID, s.clk.Now())
+	if err != nil {
+		return err
+	}
+	if hasActiveHold {
+		return apperror.RoomHasUpcomingBookings("room has active reservation holds; confirm with force=true to release holds and archive")
 	}
 	return nil
 }

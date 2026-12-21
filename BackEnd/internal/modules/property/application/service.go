@@ -56,6 +56,48 @@ type AvailabilityReader interface {
 	CountAvailableRoomsByType(ctx context.Context, roomTypeIDs []uuid.UUID, checkIn, checkOut time.Time) (map[uuid.UUID]int, error)
 }
 
+// RoomArchiveBookingImpact summarizes a pending/confirmed booking impacted by archiving a physical room.
+type RoomArchiveBookingImpact struct {
+	BookingID     uuid.UUID `json:"id"`
+	ReferenceCode string    `json:"referenceCode"`
+	CustomerName  string    `json:"customerName"`
+	CustomerEmail string    `json:"customerEmail,omitempty"`
+	CheckIn       string    `json:"checkIn"`
+	CheckOut      string    `json:"checkOut"`
+	Status        string    `json:"status"`
+	TotalAmount   string    `json:"totalAmount"`
+}
+
+// RoomArchiveImpact describes whether a room can be archived cleanly or requires force-cancelling upcoming bookings.
+type RoomArchiveImpact struct {
+	RoomID               uuid.UUID                  `json:"roomId"`
+	RoomCode             string                     `json:"roomCode"`
+	RoomName             string                     `json:"roomName"`
+	OperationalStatus    string                     `json:"operationalStatus"`
+	CanArchive           bool                       `json:"canArchive"`
+	RequiresForce        bool                       `json:"requiresForce"`
+	BlockedReason        string                     `json:"blockedReason,omitempty"`
+	ActiveCheckedInCount int                        `json:"activeCheckedInCount"`
+	UpcomingBookings     []RoomArchiveBookingImpact `json:"upcomingBookings"`
+	ActiveHoldsCount     int                        `json:"activeHoldsCount"`
+}
+
+// RoomArchiveForceResult captures bookings cancelled and holds released when force-archiving a room.
+type RoomArchiveForceResult struct {
+	CancelledBookingIDs    []uuid.UUID `json:"cancelledBookingIds,omitempty"`
+	CancelledBookingsCount int         `json:"cancelledBookingsCount"`
+	ReleasedHoldsCount     int         `json:"releasedHoldsCount"`
+	PostCommitCleanup      func(ctx context.Context) `json:"-"`
+}
+
+// RoomArchiveChecker is an optional consumer-side port implemented by the booking module
+// to inspect, block, or force-cancel/refund/notify upcoming reservations when archiving a room.
+type RoomArchiveChecker interface {
+	InspectRoomArchiveImpact(ctx context.Context, roomID uuid.UUID) (checkedInCount int, upcoming []RoomArchiveBookingImpact, activeHoldsCount int, err error)
+	EnsureRoomCanBeArchived(ctx context.Context, roomID uuid.UUID) error
+	ForceCancelForRoomArchive(ctx context.Context, actorUserID *uuid.UUID, roomID uuid.UUID, roomCode, roomName, reason string) (RoomArchiveForceResult, error)
+}
+
 // Repository defines the persistence contract for the property module.
 type Repository interface {
 	GetHotelSettings(ctx context.Context) (domain.HotelSettings, error)
@@ -111,14 +153,15 @@ type UpdateSettingsParams struct {
 
 // Service implements hotel settings and property catalog/operational workflows.
 type Service struct {
-	txRunner     db.TxRunner
-	repo         Repository
-	authz        rbacapp.Authorizer
-	audit        auditapp.Recorder
-	media        MediaResolver
-	availability AvailabilityReader
-	clk          clock.Clock
-	ids          id.Generator
+	txRunner           db.TxRunner
+	repo               Repository
+	authz              rbacapp.Authorizer
+	audit              auditapp.Recorder
+	media              MediaResolver
+	availability       AvailabilityReader
+	roomArchiveChecker RoomArchiveChecker
+	clk                clock.Clock
+	ids                id.Generator
 }
 
 // Compile-time interface assertion.
@@ -157,6 +200,11 @@ func (s *Service) SetMediaResolver(resolver MediaResolver) {
 // SetAvailabilityReader wires the booking availability reader once the booking module is initialized.
 func (s *Service) SetAvailabilityReader(reader AvailabilityReader) {
 	s.availability = reader
+}
+
+// SetRoomArchiveChecker wires the booking active-reservation guard before archiving a physical room.
+func (s *Service) SetRoomArchiveChecker(checker RoomArchiveChecker) {
+	s.roomArchiveChecker = checker
 }
 
 // GetSettings returns the full hotel settings, resolving LogoURL if configured.

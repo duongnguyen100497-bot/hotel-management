@@ -264,13 +264,14 @@ func (d *EmailDispatcher) handleGenericNotification(defaultSubject string) Handl
 			summary = subject
 		}
 		textBody := fmt.Sprintf("Xin chào %s,\n\n%s\n\nXem chi tiết tại: %s\n\nTrân trọng,\nGrand Saigon Hotel\n", name, summary, d.frontendBaseURL)
+		htmlSummary := strings.ReplaceAll(html.EscapeString(summary), "\n", "<br/>")
 		htmlBody := fmt.Sprintf(
 			"<p>Xin chào <strong>%s</strong>,</p>"+
 				"<p>%s</p>"+
 				"<p>Xem chi tiết đặt phòng tại: <a href=\"%s\">%s</a></p>"+
 				"<p>Trân trọng,<br/>Grand Saigon Hotel</p>",
 			html.EscapeString(name),
-			html.EscapeString(summary),
+			htmlSummary,
 			html.EscapeString(d.frontendBaseURL),
 			html.EscapeString(d.frontendBaseURL),
 		)

@@ -194,6 +194,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		WithHoldStore(bookingredis.NewHoldStore(redisClient)).
 		WithLogger(logger)
 	propertySvc.SetAvailabilityReader(bookingSvc)
+	propertySvc.SetRoomArchiveChecker(bookingSvc)
 	peopleSvc.SetCustomerArchiveChecker(bookingSvc)
 	promotionRegistry := promotionapp.NewDefaultRegistry()
 	promotionSvc := promotionapp.NewService(

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Archive, BedDouble, Eye, Layers, LayoutGrid, List, Pencil, Plus } from 'lucide-react';
+import { AlertTriangle, Archive, BedDouble, Eye, Layers, LayoutGrid, List, Loader2, Pencil, Plus } from 'lucide-react';
 import PageHeader from '../../components/common/PageHeader.jsx';
 import SearchInput from '../../components/common/SearchInput.jsx';
 import DataTable from '../../components/common/DataTable.jsx';
-import ConfirmDialog from '../../components/common/ConfirmDialog.jsx';
+import Modal from '../../components/common/Modal.jsx';
 import Tabs from '../../components/common/Tabs.jsx';
 import { DataState } from '../../components/common/StateViews.jsx';
 import { ActiveBadge, RoomStatusBadge } from '../../components/common/StatusBadge.jsx';
@@ -14,7 +14,7 @@ import RoomDetailModal from './RoomDetailModal.jsx';
 import { useToast } from '../../../shared/contexts/ToastContext.jsx';
 import roomService from '../../../shared/services/roomService.js';
 import { ROOM_STATUS, ROOM_STATUS_LIST } from '../../../shared/utils/constants.js';
-import { formatCurrency } from '../../../shared/utils/formatters.js';
+import { formatCurrency, formatDate } from '../../../shared/utils/formatters.js';
 
 export default function Rooms() {
   const toast = useToast();
@@ -34,6 +34,9 @@ export default function Rooms() {
   const [typeFormState, setTypeFormState] = useState({ open: false, roomType: null });
   const [detailRoom, setDetailRoom] = useState(null);
   const [archiveTarget, setArchiveTarget] = useState(null);
+  const [archiveImpact, setArchiveImpact] = useState(null);
+  const [loadingImpact, setLoadingImpact] = useState(false);
+  const [archiveReason, setArchiveReason] = useState('');
   const [archiving, setArchiving] = useState(false);
 
   const loadAll = useCallback(async () => {
@@ -137,17 +140,68 @@ export default function Rooms() {
     }
   };
 
+  const closeArchiveDialog = () => {
+    if (archiving) return;
+    setArchiveTarget(null);
+    setArchiveImpact(null);
+    setArchiveReason('');
+    setLoadingImpact(false);
+  };
+
+  const openArchiveDialog = async (room) => {
+    setArchiveTarget(room);
+    setArchiveImpact(null);
+    setArchiveReason('');
+    setLoadingImpact(true);
+    try {
+      const impact = await roomService.getArchiveImpact(room.id);
+      setArchiveImpact(impact);
+    } catch (e) {
+      toast.error(e.message || 'Không thể kiểm tra trạng thái đặt phòng của phòng này.');
+      setArchiveTarget(null);
+    } finally {
+      setLoadingImpact(false);
+    }
+  };
+
   const confirmArchive = async () => {
-    if (!archiveTarget) return;
+    if (!archiveTarget || loadingImpact) return;
+    const force = Boolean(archiveImpact?.requiresForce);
     setArchiving(true);
     try {
-      await roomService.archive(archiveTarget.id, archiveTarget.version);
-      toast.success(`Đã lưu trữ ${archiveTarget.name}`);
+      const res = await roomService.archive(archiveTarget.id, archiveTarget.version, {
+        force,
+        reason: archiveReason,
+      });
+      const cancelled = res?.archiveMeta?.cancelledBookingsCount || 0;
+      const released = res?.archiveMeta?.releasedHoldsCount || 0;
+      if (cancelled > 0) {
+        toast.success(
+          `Đã lưu trữ ${archiveTarget.name}, hủy ${cancelled} đơn đặt phòng tương lai, hoàn tiền về ví và gửi email xin lỗi khách hàng.`,
+        );
+      } else if (released > 0) {
+        toast.success(`Đã lưu trữ ${archiveTarget.name} và giải phóng ${released} lượt giữ phòng.`);
+      } else {
+        toast.success(`Đã lưu trữ ${archiveTarget.name}`);
+      }
       setArchiveTarget(null);
+      setArchiveImpact(null);
+      setArchiveReason('');
       await loadAll();
     } catch (e) {
-      toast.error(e.message);
-      setArchiveTarget(null);
+      if (e.code === 'room_has_upcoming_bookings' && !force) {
+        // Race condition: a new future booking arrived right before clicking confirm.
+        try {
+          const refreshed = await roomService.getArchiveImpact(archiveTarget.id);
+          setArchiveImpact(refreshed);
+        } catch {
+          toast.error(e.message);
+          closeArchiveDialog();
+        }
+      } else {
+        toast.error(e.message);
+        closeArchiveDialog();
+      }
     } finally {
       setArchiving(false);
     }
@@ -191,7 +245,7 @@ export default function Rooms() {
             type="button"
             className="btn-icon hover:!bg-red-50 hover:!text-red-600"
             title="Lưu trữ phòng"
-            onClick={() => setArchiveTarget(r)}
+            onClick={() => openArchiveDialog(r)}
           >
             <Archive size={16} />
           </button>
@@ -418,25 +472,133 @@ export default function Rooms() {
         }}
         onArchive={(r) => {
           setDetailRoom(null);
-          setArchiveTarget(r);
+          openArchiveDialog(r);
         }}
         onMarkMaintenance={handleMarkMaintenance}
         onMarkReady={handleMarkReady}
       />
-      <ConfirmDialog
+      <Modal
         open={Boolean(archiveTarget)}
-        danger
-        loading={archiving}
-        title="Lưu trữ phòng"
-        message={
+        onClose={archiving ? undefined : closeArchiveDialog}
+        title={archiveImpact?.requiresForce ? 'Cảnh báo: Phòng có khách đặt trong tương lai' : 'Lưu trữ phòng'}
+        size={archiveImpact?.requiresForce ? 'md' : 'sm'}
+        footer={
           <>
-            Lưu trữ <b>{archiveTarget?.name}</b> ({archiveTarget?.code})? Phòng sẽ ngừng khai thác nhưng dữ liệu lịch sử vẫn được giữ nguyên.
+            <button type="button" className="btn-secondary" onClick={closeArchiveDialog} disabled={archiving}>
+              Hủy bỏ
+            </button>
+            <button
+              type="button"
+              className="btn-danger"
+              onClick={confirmArchive}
+              disabled={archiving || loadingImpact || (archiveImpact && !archiveImpact.canArchive)}
+            >
+              {archiving && <Loader2 size={16} className="animate-spin" />}
+              {archiveImpact?.requiresForce ? 'Vẫn lưu trữ, hủy đơn & hoàn tiền' : 'Lưu trữ phòng'}
+            </button>
           </>
         }
-        confirmText="Lưu trữ phòng"
-        onConfirm={confirmArchive}
-        onCancel={() => setArchiveTarget(null)}
-      />
+      >
+        {loadingImpact ? (
+          <div className="flex items-center gap-3 py-4 text-sm text-slate-600">
+            <Loader2 size={18} className="animate-spin text-navy-700" />
+            <span>Đang kiểm tra các đơn đặt phòng liên quan…</span>
+          </div>
+        ) : archiveImpact && !archiveImpact.canArchive ? (
+          <div className="flex gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            <AlertTriangle size={20} className="mt-0.5 shrink-0 text-red-600" />
+            <div>
+              <p className="font-semibold">Không thể lưu trữ {archiveTarget?.name} ({archiveTarget?.code})</p>
+              <p className="mt-1">{archiveImpact.blockedReason || 'Phòng hiện đang có khách lưu trú.'}</p>
+            </div>
+          </div>
+        ) : archiveImpact?.requiresForce ? (
+          <div className="space-y-4 text-sm text-slate-700">
+            <div className="flex gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-amber-900">
+              <AlertTriangle size={20} className="mt-0.5 shrink-0 text-amber-600" />
+              <div>
+                <p className="font-semibold">
+                  {archiveTarget?.name} ({archiveTarget?.code}) hiện đang có{' '}
+                  {archiveImpact.upcomingBookings?.length > 0 && (
+                    <span>{archiveImpact.upcomingBookings.length} đơn đặt phòng trong tương lai</span>
+                  )}
+                  {archiveImpact.upcomingBookings?.length > 0 && archiveImpact.activeHoldsCount > 0 && ' và '}
+                  {archiveImpact.activeHoldsCount > 0 && (
+                    <span>{archiveImpact.activeHoldsCount} lượt đang giữ chỗ</span>
+                  )}
+                  .
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-amber-800">
+                  Nếu bạn vẫn tiếp tục lưu trữ phòng này, hệ thống sẽ tự động thực hiện các thao tác sau:
+                </p>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-amber-900">
+                  <li>Hủy toàn bộ các đơn đặt phòng tương lai và giải phóng lượt giữ chỗ của phòng.</li>
+                  <li>Hoàn tiền <strong>100%</strong> số tiền đã thanh toán vào ví của các khách hàng bị ảnh hưởng.</li>
+                  <li>Gửi email thông báo hủy phòng kèm lời xin lỗi về sự bất tiện tới khách hàng.</li>
+                </ul>
+              </div>
+            </div>
+
+            {Array.isArray(archiveImpact.upcomingBookings) && archiveImpact.upcomingBookings.length > 0 && (
+              <div className="max-h-48 overflow-y-auto rounded-xl border border-slate-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-500">
+                    <tr>
+                      <th className="px-3 py-2 font-semibold">Mã đơn</th>
+                      <th className="px-3 py-2 font-semibold">Khách hàng</th>
+                      <th className="px-3 py-2 font-semibold">Lưu trú</th>
+                      <th className="px-3 py-2 font-semibold text-right">Trạng thái</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {archiveImpact.upcomingBookings.map((b) => (
+                      <tr key={b.id}>
+                        <td className="px-3 py-2 font-mono font-semibold text-navy-800">{b.referenceCode}</td>
+                        <td className="px-3 py-2">
+                          <div className="font-medium text-slate-800">{b.customerName || '—'}</div>
+                          {b.customerEmail && <div className="text-[11px] text-slate-500">{b.customerEmail}</div>}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap text-slate-600">
+                          {formatDate(b.checkIn)} – {formatDate(b.checkOut)}
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
+                            {b.status === 'confirmed' ? 'Đã xác nhận' : 'Chờ thanh toán'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="archive-room-reason" className="mb-1 block text-xs font-medium text-slate-700">
+                Lý do lưu trữ (tuỳ chọn — sẽ hiển thị trong email xin lỗi khách hàng)
+              </label>
+              <input
+                id="archive-room-reason"
+                type="text"
+                value={archiveReason}
+                onChange={(e) => setArchiveReason(e.target.value)}
+                disabled={archiving}
+                placeholder="VD: Phòng cần bảo trì đột xuất / ngừng khai thác"
+                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 focus:border-navy-600 focus:outline-none"
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="flex gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-600">
+              <AlertTriangle size={20} />
+            </span>
+            <div className="text-sm text-slate-600">
+              Lưu trữ <b>{archiveTarget?.name}</b> ({archiveTarget?.code})? Phòng sẽ ngừng khai thác nhưng dữ liệu lịch sử vẫn được giữ nguyên.
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

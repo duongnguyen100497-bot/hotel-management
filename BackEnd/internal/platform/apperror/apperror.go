@@ -14,6 +14,7 @@ const (
 	CodeMethodNotAllowed   = "method_not_allowed"
 	CodeConflict                  = "conflict"
 	CodeVersionConflict           = "version_conflict"
+	CodeRoomHasUpcomingBookings   = "room_has_upcoming_bookings"
 	CodeInsufficientWalletBalance        = "insufficient_wallet_balance"
 	CodeRefundExceedsSettled             = "refund_exceeds_settled"
 	CodePromotionNotFound                = "PROMOTION_NOT_FOUND"
@@ -126,6 +127,13 @@ func Conflict(message string) *Error {
 		message = "resource conflict"
 	}
 	return &Error{Code: CodeConflict, Message: message}
+}
+
+func RoomHasUpcomingBookings(message string) *Error {
+	if message == "" {
+		message = "room has active or upcoming bookings"
+	}
+	return &Error{Code: CodeRoomHasUpcomingBookings, Message: message}
 }
 
 func InsufficientWalletBalance(message string) *Error {

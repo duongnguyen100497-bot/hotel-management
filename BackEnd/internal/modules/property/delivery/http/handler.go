@@ -64,6 +64,7 @@ func (h *Handler) RegisterRoutes(api *gin.RouterGroup, authMiddleware gin.Handle
 	secured.GET("/rooms", rbacapp.RequirePermission(h.authorizer, "property.read"), h.handleListRooms)
 	secured.POST("/rooms", rbacapp.RequirePermission(h.authorizer, "room.create"), h.handleCreateRoom)
 	secured.PATCH("/rooms/:id", rbacapp.RequirePermission(h.authorizer, "room.update"), h.handleUpdateRoom)
+	secured.GET("/rooms/:id/archive-impact", rbacapp.RequirePermission(h.authorizer, "room.archive"), h.handleGetRoomArchiveImpact)
 	secured.POST("/rooms/:id/archive", rbacapp.RequirePermission(h.authorizer, "room.archive"), h.handleArchiveRoom)
 	secured.POST("/rooms/:id/maintenance", rbacapp.RequirePermission(h.authorizer, "room.state.update"), h.handleRoomMaintenance)
 	secured.POST("/rooms/:id/ready", rbacapp.RequirePermission(h.authorizer, "room.state.update"), h.handleRoomReady)

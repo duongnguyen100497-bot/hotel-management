@@ -1095,10 +1095,10 @@ paths:
         "409":
           description: Version or code conflict
 
-  /api/v1/rooms/{id}/archive:
-    post:
-      summary: Soft-archive a physical room (`room.archive`, forbidden while occupied)
-      operationId: archiveRoom
+  /api/v1/rooms/{id}/archive-impact:
+    get:
+      summary: Preview upcoming bookings and active holds impacted by archiving a physical room (`room.archive`)
+      operationId: getRoomArchiveImpact
       tags:
         - Property
       security:
@@ -1112,9 +1112,41 @@ paths:
             format: uuid
       responses:
         "200":
+          description: Room archive impact summary
+
+  /api/v1/rooms/{id}/archive:
+    post:
+      summary: Soft-archive a physical room (`room.archive`, forbidden while occupied; pass `force: true` to cancel, refund, and notify upcoming bookings)
+      operationId: archiveRoom
+      tags:
+        - Property
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                version:
+                  type: integer
+                force:
+                  type: boolean
+                reason:
+                  type: string
+      responses:
+        "200":
           description: Room archived
         "409":
-          description: Room is occupied or version conflict
+          description: Room is occupied, has upcoming bookings without force=true (`room_has_upcoming_bookings`), or version conflict
 
   /api/v1/rooms/{id}/maintenance:
     post:

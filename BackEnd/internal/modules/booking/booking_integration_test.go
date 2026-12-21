@@ -65,6 +65,7 @@ func setupBookingTestHarness(t *testing.T) *bookingTestHarness {
 	peopleSvc := peopleapp.NewService(pg.TxRunner, peoplepg.NewRepository(pg.Pool), nil, nil, auditSvc, auditSvc, clk, ids)
 	bookingSvc := bookingapp.NewService(pg.TxRunner, bookingpg.NewRepository(pg.Pool), propertySvc, propertySvc, pricingSvc, peopleSvc, authz, auditSvc, auditSvc, clk, ids)
 	propertySvc.SetAvailabilityReader(bookingSvc)
+	propertySvc.SetRoomArchiveChecker(bookingSvc)
 	peopleSvc.SetCustomerArchiveChecker(bookingSvc)
 
 	bookingHandler := bookinghttp.NewHandler(bookingSvc, authz)
@@ -319,5 +320,55 @@ func TestAvailabilityQuoteAndCatalogFilter(t *testing.T) {
 	h.router.ServeHTTP(pastRec, pastReq)
 	if pastRec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("expected 422 for past checkIn, got %d: %s", pastRec.Code, pastRec.Body.String())
+	}
+}
+
+func TestArchiveRoom_BlockedByFutureConfirmedBooking(t *testing.T) {
+	h := setupBookingTestHarness(t)
+	ctx := context.Background()
+
+	custID := h.seedCustomer(t, "Future Guest")
+	rt, rooms := h.seedRoomTypeAndRooms(t, "TC009", 1200000, 2, "A101", "A102")
+	vatID := h.activeVATID(t)
+
+	// Room A101 is operationally available, but has a confirmed future booking (2026-12-20..2026-12-22).
+	if err := h.insertRawBooking(ctx, custID, rooms[0].ID, rt.ID, vatID, "2026-12-20", "2026-12-22", "confirmed"); err != nil {
+		t.Fatalf("insert future confirmed booking on A101: %v", err)
+	}
+
+	// Impact preview must flag requiresForce=true and list the upcoming confirmed booking.
+	impact, err := h.propertySvc.GetRoomArchiveImpact(ctx, h.adminActor, rooms[0].ID)
+	if err != nil {
+		t.Fatalf("GetRoomArchiveImpact: %v", err)
+	}
+	if !impact.CanArchive || !impact.RequiresForce || len(impact.UpcomingBookings) != 1 {
+		t.Fatalf("unexpected impact for A101: %+v", impact)
+	}
+
+	// Default archive (force=false) must be rejected with 409 (room_has_upcoming_bookings).
+	if _, err := h.propertySvc.ArchiveRoom(ctx, h.adminActor, rooms[0].ID, nil); err == nil {
+		t.Fatalf("expected archiving available room with future confirmed booking without force to fail, got nil")
+	}
+
+	// Force archive (force=true) cancels the future booking, enqueues apology email, and archives A101.
+	forceRes, err := h.propertySvc.ArchiveRoomWithOptions(ctx, h.adminActor, propertyapp.ArchiveRoomParams{
+		RoomID: rooms[0].ID,
+		Force:  true,
+		Reason: "Ngừng khai thác để nâng cấp nội thất",
+	})
+	if err != nil {
+		t.Fatalf("expected force archive on A101 to succeed, got %v", err)
+	}
+	if forceRes.Room.ArchivedAt == nil || forceRes.CancelledBookingsCount != 1 {
+		t.Fatalf("unexpected force archive result for A101: %+v", forceRes)
+	}
+
+	// Room A102 has no active bookings -> normal archiving succeeds.
+	archived, err := h.propertySvc.ArchiveRoom(ctx, h.adminActor, rooms[1].ID, nil)
+	if err != nil {
+		t.Fatalf("expected archiving available room without bookings to succeed, got %v", err)
+	}
+	if archived.ArchivedAt == nil {
+		t.Fatalf("expected A102 archivedAt to be set")
 	}
 }

@@ -198,6 +198,77 @@ func (r *Repository) HasActiveBookingForCustomer(ctx context.Context, customerID
 	return hasActive, nil
 }
 
+// HasActiveBookingForRoom reports whether the physical room has any pending, confirmed, or checked-in booking.
+func (r *Repository) HasActiveBookingForRoom(ctx context.Context, roomID uuid.UUID) (bool, error) {
+	hasActive, err := r.queries(ctx).HasActiveBookingForRoom(ctx, roomID)
+	if err != nil {
+		return false, db.MapPgError(err)
+	}
+	return hasActive, nil
+}
+
+// HasCheckedInBookingForRoom reports whether the physical room currently has a checked-in booking.
+func (r *Repository) HasCheckedInBookingForRoom(ctx context.Context, roomID uuid.UUID) (bool, error) {
+	hasCheckedIn, err := r.queries(ctx).HasCheckedInBookingForRoom(ctx, roomID)
+	if err != nil {
+		return false, db.MapPgError(err)
+	}
+	return hasCheckedIn, nil
+}
+
+// HasActiveHoldForRoom reports whether the physical room has any active non-expired reservation hold.
+func (r *Repository) HasActiveHoldForRoom(ctx context.Context, roomID uuid.UUID, now time.Time) (bool, error) {
+	hasActive, err := r.queries(ctx).HasActiveHoldForRoom(ctx, sqlcgen.HasActiveHoldForRoomParams{
+		RoomID:    roomID,
+		ExpiresAt: now,
+	})
+	if err != nil {
+		return false, db.MapPgError(err)
+	}
+	return hasActive, nil
+}
+
+// CountActiveNonExpiredHoldsByRoom counts active non-expired holds on roomID.
+func (r *Repository) CountActiveNonExpiredHoldsByRoom(ctx context.Context, roomID uuid.UUID, now time.Time) (int, error) {
+	cnt, err := r.queries(ctx).CountActiveNonExpiredHoldsByRoom(ctx, sqlcgen.CountActiveNonExpiredHoldsByRoomParams{
+		RoomID:    roomID,
+		ExpiresAt: now,
+	})
+	if err != nil {
+		return 0, db.MapPgError(err)
+	}
+	return int(cnt), nil
+}
+
+// ListActiveNonExpiredHoldsByRoomForUpdate locks and returns active non-expired holds on roomID.
+func (r *Repository) ListActiveNonExpiredHoldsByRoomForUpdate(ctx context.Context, roomID uuid.UUID, now time.Time) ([]domain.ReservationHold, error) {
+	rows, err := r.queries(ctx).ListActiveNonExpiredHoldsByRoomForUpdate(ctx, sqlcgen.ListActiveNonExpiredHoldsByRoomForUpdateParams{
+		RoomID:    roomID,
+		ExpiresAt: now,
+	})
+	if err != nil {
+		return nil, db.MapPgError(err)
+	}
+	out := make([]domain.ReservationHold, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, mapHoldRow(row.ID, row.CustomerID, row.BookingGroupID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.HoldMode, row.HoldToken, row.RedisKey, row.TtlSeconds, row.Status, row.ExpiresAt, row.ReleasedReason, row.CreatedAt, row.UpdatedAt))
+	}
+	return out, nil
+}
+
+// ListActiveBookingsForRoom returns all pending, confirmed, or checked-in bookings on roomID.
+func (r *Repository) ListActiveBookingsForRoom(ctx context.Context, roomID uuid.UUID) ([]domain.Booking, error) {
+	rows, err := r.queries(ctx).ListActiveBookingsForRoom(ctx, roomID)
+	if err != nil {
+		return nil, db.MapPgError(err)
+	}
+	out := make([]domain.Booking, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, mapBookingWithGuest(row.ID, row.ReferenceCode, row.BookingGroupID, row.CustomerID, row.RoomID, row.RoomTypeID, row.CheckIn, row.CheckOut, row.Adults, row.Children, row.Status, row.NightlyRateSnapshot, row.VatRateID, row.VatRateSnapshot, row.OriginalSubtotalAmount, row.DiscountAmount, row.SubtotalAmount, row.VatAmount, row.TotalAmount, row.Currency, row.SpecialRequest, row.ExpiresAt, row.CancelledAt, row.CancelReason, row.IdempotencyKey, row.CreatedAt, row.UpdatedAt, row.Version, row.GuestFullName, row.GuestPhone, row.GuestEmail, row.GuestNationalityCode, row.GuestSpecialRequest, row.GuestCreatedAt))
+	}
+	return out, nil
+}
+
 // TryAdvisoryXactLockRoom attempts a non-blocking transaction-scoped advisory lock on roomID.
 func (r *Repository) TryAdvisoryXactLockRoom(ctx context.Context, roomID uuid.UUID) (bool, error) {
 	locked, err := r.queries(ctx).TryAdvisoryXactLockRoom(ctx, roomID.String())
