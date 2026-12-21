@@ -118,10 +118,22 @@ const roomService = {
     return normalizeRoom(data?.data || data);
   },
 
-  async archive(id, version) {
-    const body = version !== undefined ? { version } : {};
+  async getArchiveImpact(id) {
+    const { data } = await api.get(`/rooms/${id}/archive-impact`);
+    return data?.data || data;
+  },
+
+  async archive(id, version, { force = false, reason = '' } = {}) {
+    const body = {};
+    if (version !== undefined) body.version = version;
+    if (force) body.force = true;
+    if (reason && reason.trim()) body.reason = reason.trim();
     const { data } = await api.post(`/rooms/${id}/archive`, body);
-    return normalizeRoom(data?.data || data);
+    const room = normalizeRoom(data?.data || data);
+    return {
+      ...room,
+      archiveMeta: data?.meta || { cancelledBookingsCount: 0, releasedHoldsCount: 0 },
+    };
   },
 
   async remove(id, version) {
